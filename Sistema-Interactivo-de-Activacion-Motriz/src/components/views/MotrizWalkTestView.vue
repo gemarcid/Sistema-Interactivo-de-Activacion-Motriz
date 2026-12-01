@@ -4,6 +4,13 @@ import { useCamera } from '../../composables/useCamera'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
 import { useActivityRecorder } from '../../composables/useActivityRecorder'
 
+const props = defineProps({
+  finishLabel: {
+    type: String,
+    default: 'FINALIZAR Y VOLVER',
+  },
+})
+
 const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const { bodyState, bodyDetected } = useCamera()
@@ -624,7 +631,7 @@ onBeforeUnmount(() => {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/>
             </svg>
-            <span>CONTINUAR AL DESCANSO</span>
+            <span>{{ finishLabel }}</span>
           </button>
           <button type="button" class="btn-motriz-secondary" @click="recalibrate">
             Repetir Prueba
