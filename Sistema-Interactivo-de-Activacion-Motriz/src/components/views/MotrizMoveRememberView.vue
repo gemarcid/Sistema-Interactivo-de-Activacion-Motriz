@@ -10,6 +10,13 @@ import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
 import { useActivityRecorder } from '../../composables/useActivityRecorder'
 
+const props = defineProps({
+  finishLabel: {
+    type: String,
+    default: 'FINALIZAR SESIÓN',
+  },
+})
+
 const emit = defineEmits(['exit', 'finish', 'activity'])
 
 const MEMORY_TIME_MS = 12000
@@ -236,7 +243,7 @@ function finishRound() {
             Ver pista
           </button>
           <template v-else-if="phase === 'results'">
-            <button type="button" class="btn-motriz-primary" @click="$emit('finish')">FINALIZAR SESIÓN</button>
+            <button type="button" class="btn-motriz-primary" @click="$emit('finish')">{{ finishLabel }}</button>
             <button type="button" class="btn-motriz-secondary" :disabled="!tracked" @click="startRound()">Nueva secuencia</button>
             <button type="button" class="btn-motriz-secondary" :disabled="!tracked" @click="startRound(true)">Repetir</button>
           </template>
