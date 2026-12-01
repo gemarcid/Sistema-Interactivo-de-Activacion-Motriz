@@ -11,8 +11,8 @@ const emit = defineEmits(['finish', 'exit'])
 const TOTAL_ROUNDS = 5
 
 const { isLeftHanded } = useProfiles()
-const { bodyState, bodyDetected } = useCamera()
-const { handCursorState } = useHandCursor()
+const { bodyState } = useCamera()
+const { setOnlyShowOnHover } = useHandCursor()
 
 const currentRound = ref(1)
 const score = ref(0)
@@ -39,40 +39,89 @@ const hoveringCardId = ref(null)
 const grabProgress = ref(0)
 let hoverGrabCounter = 0
 let lostHandFrames = 0
-const REQUIRED_GRAB_FRAMES = 25
+let slot1SnapDwell = 0
+let slot2SnapDwell = 0
+let slot1MustLeave = false
+let slot2MustLeave = false
+let grabCooldownFrames = 0
+const REQUIRED_GRAB_FRAMES = 24
+const REQUIRED_SNAP_FRAMES = 18
+const REQUIRED_UNSLOT_FRAMES = 65
+const CARD_GRAB_RADIUS = 100
+const SLOT_SNAP_RADIUS = 115
 
 let animFrameId = null
 let checkTimeout = null
 let slot1Dwell = 0
 let slot2Dwell = 0
+const unslotProgress = ref(0)
+
+const smoothHand = {
+  x: 0,
+  y: 0,
+  initialized: false,
+  activeSide: null,
+}
 
 const CARD_HOME_LAYOUT = [
-  { xPct: 8, yPct: 50 },
-  { xPct: 82, yPct: 50 },
-  { xPct: 22, yPct: 68 },
-  { xPct: 68, yPct: 68 },
+  { xPct: 28, yPct: 46 },
+  { xPct: 38, yPct: 62 },
+  { xPct: 62, yPct: 62 },
+  { xPct: 72, yPct: 46 },
 ]
 
 const equationTarget = computed(() => currentEquation.value.target)
 const equationOperator = computed(() => currentEquation.value.operator)
 
 onMounted(() => {
+  setOnlyShowOnHover(false)
   setupRound(1)
   resizeCanvas()
-  window.addEventListener('resize', resizeCanvas)
+  window.addEventListener('resize', handleWindowResize)
   animFrameId = requestAnimationFrame(interactionLoop)
 })
 
 onBeforeUnmount(() => {
+  setOnlyShowOnHover(false)
   if (animFrameId) cancelAnimationFrame(animFrameId)
   if (checkTimeout) clearTimeout(checkTimeout)
-  window.removeEventListener('resize', resizeCanvas)
+  window.removeEventListener('resize', handleWindowResize)
 })
+
+function handleWindowResize() {
+  resizeCanvas()
+  updateCardHomes()
+}
+
+function getStageDimensions() {
+  const canvas = canvasRef.value
+  if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+    return {
+      w: canvas.clientWidth,
+      h: canvas.clientHeight,
+      rect: canvas.getBoundingClientRect(),
+    }
+  }
+  return {
+    w: window.innerWidth || 1200,
+    h: window.innerHeight || 800,
+    rect: { left: 0, top: 0 },
+  }
+}
+
+function updateCardHomes() {
+  const { w, h } = getStageDimensions()
+  cards.value.forEach((card, idx) => {
+    const layout = CARD_HOME_LAYOUT[idx] || { xPct: 28 + idx * 14, yPct: 54 }
+    card.homeX = (layout.xPct / 100) * w
+    card.homeY = (layout.yPct / 100) * h
+  })
+}
 
 function resizeCanvas() {
   if (!canvasRef.value) return
-  canvasRef.value.width = window.innerWidth
-  canvasRef.value.height = window.innerHeight
+  canvasRef.value.width = canvasRef.value.clientWidth || window.innerWidth
+  canvasRef.value.height = canvasRef.value.clientHeight || window.innerHeight
 }
 
 function setupRound(roundNum) {
@@ -80,11 +129,10 @@ function setupRound(roundNum) {
   currentEquation.value = createEquation(roundNum)
   const pool = generateCardPool(currentEquation.value)
 
-  const w = window.innerWidth || 1200
-  const h = window.innerHeight || 800
+  const { w, h } = getStageDimensions()
 
   cards.value = pool.map((item, idx) => {
-    const layout = CARD_HOME_LAYOUT[idx] || { xPct: 20 + idx * 20, yPct: 60 }
+    const layout = CARD_HOME_LAYOUT[idx] || { xPct: 28 + idx * 14, yPct: 54 }
     const homeX = (layout.xPct / 100) * w
     const homeY = (layout.yPct / 100) * h
     return {
@@ -101,6 +149,17 @@ function setupRound(roundNum) {
   slot1Card.value = null
   slot2Card.value = null
   grabbedCard.value = null
+  hoveringCardId.value = null
+  grabProgress.value = 0
+  hoverGrabCounter = 0
+  slot1SnapDwell = 0
+  slot2SnapDwell = 0
+  slot1Dwell = 0
+  slot2Dwell = 0
+  slot1MustLeave = false
+  slot2MustLeave = false
+  grabCooldownFrames = 0
+  unslotProgress.value = 0
   isChecking.value = false
   roundFinished.value = false
 
@@ -110,26 +169,88 @@ function setupRound(roundNum) {
   feedbackType.value = 'normal'
 }
 
+function pickHandLandmark(mapped, indexIdx, wristIdx) {
+  const indexPt = mapped[indexIdx]
+  if (indexPt && (indexPt.visibility ?? 1) > 0.2) return indexPt
+  const wristPt = mapped[wristIdx]
+  if (wristPt && (wristPt.visibility ?? 1) > 0.2) return wristPt
+  return null
+}
+
 function getHandPosition() {
-  if (handCursorState.active) {
-    return { x: handCursorState.x, y: handCursorState.y, active: true }
+  const mapped = bodyState.mapped
+  const { h, rect } = getStageDimensions()
+
+  if (!mapped || !mapped.length) {
+    smoothHand.initialized = false
+    smoothHand.activeSide = null
+    return { x: 0, y: 0, active: false, rect }
   }
 
-  const mapped = bodyState.mapped
-  if (mapped && mapped.length) {
-    const isLeft = isLeftHanded.value
-    const idx = isLeft ? 19 : 20
-    const wrist = isLeft ? 15 : 16
-    const pt = (mapped[idx] && (mapped[idx].visibility ?? 1) > 0.25)
-      ? mapped[idx]
-      : (mapped[wrist] && (mapped[wrist].visibility ?? 1) > 0.25) ? mapped[wrist] : null
+  const leftPt = pickHandLandmark(mapped, 19, 15)
+  const rightPt = pickHandLandmark(mapped, 20, 16)
 
-    if (pt) {
-      return { x: pt.x, y: pt.y, active: true }
+  let chosen = null
+  let chosenSide = null
+
+  if ((grabbedCard.value || hoveringCardId.value) && smoothHand.activeSide) {
+    if (smoothHand.activeSide === 'left' && leftPt) {
+      chosen = leftPt
+      chosenSide = 'left'
+    } else if (smoothHand.activeSide === 'right' && rightPt) {
+      chosen = rightPt
+      chosenSide = 'right'
     }
   }
 
-  return { x: 0, y: 0, active: false }
+  if (!chosen) {
+    if (leftPt && rightPt) {
+      if (leftPt.y < rightPt.y - 24) {
+        chosen = leftPt
+        chosenSide = 'left'
+      } else if (rightPt.y < leftPt.y - 24) {
+        chosen = rightPt
+        chosenSide = 'right'
+      } else {
+        chosen = isLeftHanded.value ? leftPt : rightPt
+        chosenSide = isLeftHanded.value ? 'left' : 'right'
+      }
+    } else if (leftPt) {
+      chosen = leftPt
+      chosenSide = 'left'
+    } else if (rightPt) {
+      chosen = rightPt
+      chosenSide = 'right'
+    }
+  }
+
+  if (!chosen) {
+    smoothHand.initialized = false
+    smoothHand.activeSide = null
+    return { x: 0, y: 0, active: false, rect }
+  }
+
+  const targetX = chosen.x - rect.left
+  const targetY = chosen.y - rect.top
+
+  if (!smoothHand.initialized) {
+    smoothHand.x = targetX
+    smoothHand.y = targetY
+    smoothHand.initialized = true
+  } else {
+    smoothHand.x += (targetX - smoothHand.x) * 0.55
+    smoothHand.y += (targetY - smoothHand.y) * 0.55
+  }
+  smoothHand.activeSide = chosenSide
+
+  return {
+    x: smoothHand.x,
+    y: smoothHand.y,
+    h,
+    rect,
+    side: chosenSide,
+    active: true,
+  }
 }
 
 function interactionLoop() {
@@ -143,100 +264,162 @@ function interactionLoop() {
   animFrameId = requestAnimationFrame(interactionLoop)
 }
 
+function getSlotCenter(slotRefEl, rect) {
+  const r = slotRefEl?.getBoundingClientRect()
+  if (!r) return null
+  return {
+    x: r.left + r.width / 2 - rect.left,
+    y: r.top + r.height / 2 - rect.top,
+  }
+}
+
 function updateCardPhysics(hand) {
-  const s1Rect = slot1Ref.value?.getBoundingClientRect()
-  const s2Rect = slot2Ref.value?.getBoundingClientRect()
+  const { h, rect } = getStageDimensions()
+  const s1Center = getSlotCenter(slot1Ref.value, rect)
+  const s2Center = getSlotCenter(slot2Ref.value, rect)
+
+  if (grabCooldownFrames > 0) {
+    grabCooldownFrames--
+  }
 
   slot1Hover.value = false
   slot2Hover.value = false
+  unslotProgress.value = 0
+
+  if (hand.active) {
+    if (slot1MustLeave && (!s1Center || Math.hypot(hand.x - s1Center.x, hand.y - s1Center.y) > 135)) {
+      slot1MustLeave = false
+    }
+    if (slot2MustLeave && (!s2Center || Math.hypot(hand.x - s2Center.x, hand.y - s2Center.y) > 135)) {
+      slot2MustLeave = false
+    }
+  }
 
   if (grabbedCard.value) {
     const card = grabbedCard.value
-    card.currentX += (hand.x - card.currentX) * 0.4
-    card.currentY += (hand.y - card.currentY) * 0.4
+    card.currentX += (hand.x - card.currentX) * 0.5
+    card.currentY += (hand.y - card.currentY) * 0.5
 
-    if (s1Rect && !slot1Card.value) {
-      const dist1 = Math.hypot(hand.x - (s1Rect.left + s1Rect.width / 2), hand.y - (s1Rect.top + s1Rect.height / 2))
-      if (dist1 < 100) slot1Hover.value = true
+    if (s1Center && !slot1Card.value) {
+      const dist1 = Math.hypot(hand.x - s1Center.x, hand.y - s1Center.y)
+      if (dist1 < SLOT_SNAP_RADIUS) {
+        slot1Hover.value = true
+        slot1SnapDwell++
+        if (slot1SnapDwell >= REQUIRED_SNAP_FRAMES) {
+          slot1SnapDwell = 0
+          placeInSlot(card, 1)
+          return
+        }
+      } else {
+        slot1SnapDwell = 0
+      }
+    } else {
+      slot1SnapDwell = 0
     }
 
-    if (s2Rect && !slot2Card.value) {
-      const dist2 = Math.hypot(hand.x - (s2Rect.left + s2Rect.width / 2), hand.y - (s2Rect.top + s2Rect.height / 2))
-      if (dist2 < 100) slot2Hover.value = true
+    if (s2Center && !slot2Card.value) {
+      const dist2 = Math.hypot(hand.x - s2Center.x, hand.y - s2Center.y)
+      if (dist2 < SLOT_SNAP_RADIUS) {
+        slot2Hover.value = true
+        slot2SnapDwell++
+        if (slot2SnapDwell >= REQUIRED_SNAP_FRAMES) {
+          slot2SnapDwell = 0
+          placeInSlot(card, 2)
+          return
+        }
+      } else {
+        slot2SnapDwell = 0
+      }
+    } else {
+      slot2SnapDwell = 0
     }
 
     if (!hand.active) {
       lostHandFrames++
-      if (lostHandFrames > 20) {
+      if (lostHandFrames > 24) {
         releaseCard(card)
         lostHandFrames = 0
       }
     } else {
       lostHandFrames = 0
-      const isRestingHand = hand.y > (window.innerHeight || 800) * 0.88
+      const isRestingHand = hand.y > h * 0.88
       if (isRestingHand) {
         releaseCard(card)
       }
     }
   } else if (hand.active) {
-    let closestCard = null
-    let closestDist = Infinity
-
-    for (const card of cards.value) {
-      if (card.id === slot1Card.value?.id || card.id === slot2Card.value?.id) continue
-
-      const dist = Math.hypot(hand.x - card.currentX, hand.y - card.currentY)
-      if (dist < 85 && dist < closestDist) {
-        closestDist = dist
-        closestCard = card
-      }
-    }
-
-    if (closestCard) {
-      if (hoveringCardId.value === closestCard.id) {
-        hoverGrabCounter++
-        grabProgress.value = Math.min(1, hoverGrabCounter / REQUIRED_GRAB_FRAMES)
-        if (hoverGrabCounter >= REQUIRED_GRAB_FRAMES) {
-          grabCard(closestCard)
-          hoveringCardId.value = null
-          hoverGrabCounter = 0
-          grabProgress.value = 0
-        }
-      } else {
-        hoveringCardId.value = closestCard.id
-        hoverGrabCounter = 1
-        grabProgress.value = hoverGrabCounter / REQUIRED_GRAB_FRAMES
-      }
-    } else {
+    if (grabCooldownFrames > 0) {
       hoveringCardId.value = null
       hoverGrabCounter = 0
       grabProgress.value = 0
+    } else {
+      let closestCard = null
+      let closestDist = Infinity
+
+      for (const card of cards.value) {
+        if (card.id === slot1Card.value?.id || card.id === slot2Card.value?.id) continue
+
+        const dist = Math.hypot(hand.x - card.currentX, hand.y - card.currentY)
+        if (dist < CARD_GRAB_RADIUS && dist < closestDist) {
+          closestDist = dist
+          closestCard = card
+        }
+      }
+
+      if (closestCard) {
+        if (hoveringCardId.value === closestCard.id) {
+          hoverGrabCounter++
+          grabProgress.value = Math.min(1, hoverGrabCounter / REQUIRED_GRAB_FRAMES)
+          if (hoverGrabCounter >= REQUIRED_GRAB_FRAMES) {
+            grabCard(closestCard)
+            hoveringCardId.value = null
+            hoverGrabCounter = 0
+            grabProgress.value = 0
+          }
+        } else {
+          hoveringCardId.value = closestCard.id
+          hoverGrabCounter = 1
+          grabProgress.value = hoverGrabCounter / REQUIRED_GRAB_FRAMES
+        }
+      } else {
+        hoveringCardId.value = null
+        hoverGrabCounter = 0
+        grabProgress.value = 0
+      }
     }
 
-    if (s1Rect && slot1Card.value) {
-      const dist1 = Math.hypot(hand.x - (s1Rect.left + s1Rect.width / 2), hand.y - (s1Rect.top + s1Rect.height / 2))
-      if (dist1 < 80) {
+    if (s1Center && slot1Card.value && !slot1MustLeave) {
+      const dist1 = Math.hypot(hand.x - s1Center.x, hand.y - s1Center.y)
+      if (dist1 < 90) {
         slot1Dwell++
-        if (slot1Dwell > 16) {
+        unslotProgress.value = Math.min(1, slot1Dwell / REQUIRED_UNSLOT_FRAMES)
+        if (slot1Dwell >= REQUIRED_UNSLOT_FRAMES) {
           removeSlot(1)
           slot1Dwell = 0
+          unslotProgress.value = 0
         }
       } else {
         slot1Dwell = 0
       }
+    } else {
+      slot1Dwell = 0
     }
 
-    if (s2Rect && slot2Card.value) {
-      const dist2 = Math.hypot(hand.x - (s2Rect.left + s2Rect.width / 2), hand.y - (s2Rect.top + s2Rect.height / 2))
-      if (dist2 < 80) {
+    if (s2Center && slot2Card.value && !slot2MustLeave) {
+      const dist2 = Math.hypot(hand.x - s2Center.x, hand.y - s2Center.y)
+      if (dist2 < 90) {
         slot2Dwell++
-        if (slot2Dwell > 16) {
+        unslotProgress.value = Math.min(1, slot2Dwell / REQUIRED_UNSLOT_FRAMES)
+        if (slot2Dwell >= REQUIRED_UNSLOT_FRAMES) {
           removeSlot(2)
           slot2Dwell = 0
+          unslotProgress.value = 0
         }
       } else {
         slot2Dwell = 0
       }
+    } else {
+      slot2Dwell = 0
     }
   }
 
@@ -250,6 +433,8 @@ function updateCardPhysics(hand) {
 
 function grabCard(card) {
   if (isChecking.value || roundFinished.value) return
+  slot1SnapDwell = 0
+  slot2SnapDwell = 0
   grabbedCard.value = card
   card.isGrabbed = true
   playSelectTone()
@@ -259,24 +444,28 @@ function releaseCard(card) {
   if (!card) return
   card.isGrabbed = false
   grabbedCard.value = null
+  slot1SnapDwell = 0
+  slot2SnapDwell = 0
+  grabCooldownFrames = 35
 
-  const s1Rect = slot1Ref.value?.getBoundingClientRect()
-  const s2Rect = slot2Ref.value?.getBoundingClientRect()
+  const { rect } = getStageDimensions()
+  const s1Center = getSlotCenter(slot1Ref.value, rect)
+  const s2Center = getSlotCenter(slot2Ref.value, rect)
 
   const cardCenterX = card.currentX
   const cardCenterY = card.currentY
 
-  if (s1Rect && !slot1Card.value) {
-    const dist1 = Math.hypot(cardCenterX - (s1Rect.left + s1Rect.width / 2), cardCenterY - (s1Rect.top + s1Rect.height / 2))
-    if (dist1 < 120) {
+  if (s1Center && !slot1Card.value) {
+    const dist1 = Math.hypot(cardCenterX - s1Center.x, cardCenterY - s1Center.y)
+    if (dist1 < 130) {
       placeInSlot(card, 1)
       return
     }
   }
 
-  if (s2Rect && !slot2Card.value) {
-    const dist2 = Math.hypot(cardCenterX - (s2Rect.left + s2Rect.width / 2), cardCenterY - (s2Rect.top + s2Rect.height / 2))
-    if (dist2 < 120) {
+  if (s2Center && !slot2Card.value) {
+    const dist2 = Math.hypot(cardCenterX - s2Center.x, cardCenterY - s2Center.y)
+    if (dist2 < 130) {
       placeInSlot(card, 2)
       return
     }
@@ -287,11 +476,26 @@ function releaseCard(card) {
 
 function placeInSlot(card, slotNum) {
   playPopTone()
-  if (slotNum === 1) slot1Card.value = card
-  if (slotNum === 2) slot2Card.value = card
+  if (slotNum === 1) {
+    slot1Card.value = card
+    slot1MustLeave = true
+    slot1Dwell = 0
+  }
+  if (slotNum === 2) {
+    slot2Card.value = card
+    slot2MustLeave = true
+    slot2Dwell = 0
+  }
 
   card.isGrabbed = false
   grabbedCard.value = null
+  hoveringCardId.value = null
+  hoverGrabCounter = 0
+  grabProgress.value = 0
+  slot1SnapDwell = 0
+  slot2SnapDwell = 0
+  unslotProgress.value = 0
+  grabCooldownFrames = 45
 
   if (slot1Card.value && slot2Card.value) {
     evaluateRound()
@@ -317,16 +521,19 @@ function handleCardClick(card) {
 function removeSlot(slotNum) {
   if (isChecking.value || roundFinished.value) return
   playClickTone()
+  grabCooldownFrames = 45
   if (slotNum === 1 && slot1Card.value) {
     const card = slot1Card.value
     card.currentX = card.homeX
     card.currentY = card.homeY
     slot1Card.value = null
+    slot1MustLeave = false
   } else if (slotNum === 2 && slot2Card.value) {
     const card = slot2Card.value
     card.currentX = card.homeX
     card.currentY = card.homeY
     slot2Card.value = null
+    slot2MustLeave = false
   }
 }
 
@@ -383,28 +590,46 @@ function drawHandOverlay(hand) {
   const ctx = canvas.getContext('2d')
   ctx.clearRect(0, 0, canvas.width, canvas.height)
 
+  const rect = hand.rect || { left: 0, top: 0 }
   const mapped = bodyState.mapped
   if (mapped && mapped.length) {
-    const handIndices = [15, 16, 19, 20]
+    const handIndices = [19, 20]
     handIndices.forEach((idx) => {
       const pt = mapped[idx]
-      if (pt && (pt.visibility ?? 1) > 0.3) {
+      if (pt && (pt.visibility ?? 1) > 0.25) {
+        const px = pt.x - rect.left
+        const py = pt.y - rect.top
         ctx.save()
         ctx.beginPath()
-        ctx.arc(pt.x, pt.y, 28, 0, Math.PI * 2)
-        ctx.fillStyle = grabbedCard.value ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.35)'
+        ctx.arc(px, py, 16, 0, Math.PI * 2)
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.18)'
         ctx.fill()
-        ctx.lineWidth = 3
-        ctx.strokeStyle = grabbedCard.value ? '#F59E0B' : '#10B981'
+        ctx.lineWidth = 2
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)'
         ctx.stroke()
-
-        ctx.beginPath()
-        ctx.arc(pt.x, pt.y, 8, 0, Math.PI * 2)
-        ctx.fillStyle = '#FFFFFF'
-        ctx.fill()
         ctx.restore()
       }
     })
+  }
+
+  if (hand.active) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(hand.x, hand.y, 30, 0, Math.PI * 2)
+    ctx.fillStyle = grabbedCard.value ? 'rgba(245, 158, 11, 0.32)' : 'rgba(16, 185, 129, 0.28)'
+    ctx.fill()
+    ctx.lineWidth = 3.5
+    ctx.strokeStyle = grabbedCard.value ? '#F59E0B' : '#10B981'
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(hand.x, hand.y, 9, 0, Math.PI * 2)
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fill()
+    ctx.lineWidth = 2
+    ctx.strokeStyle = grabbedCard.value ? '#B45309' : '#047857'
+    ctx.stroke()
+    ctx.restore()
   }
 
   if (hand.active && hoveringCardId.value && grabProgress.value > 0) {
@@ -418,10 +643,21 @@ function drawHandOverlay(hand) {
     ctx.restore()
   }
 
+  if (hand.active && unslotProgress.value > 0) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(hand.x, hand.y, 44, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * unslotProgress.value)
+    ctx.strokeStyle = '#EF4444'
+    ctx.lineWidth = 6
+    ctx.lineCap = 'round'
+    ctx.stroke()
+    ctx.restore()
+  }
+
   if (hand.active && grabbedCard.value) {
     ctx.save()
     ctx.beginPath()
-    ctx.arc(hand.x, hand.y, 38, 0, Math.PI * 2)
+    ctx.arc(hand.x, hand.y, 42, 0, Math.PI * 2)
     ctx.strokeStyle = '#F59E0B'
     ctx.lineWidth = 4
     ctx.setLineDash([6, 6])
@@ -461,7 +697,7 @@ function handleExit() {
     <section class="equation-board motriz-card" :class="{ 'board-success': feedbackType === 'success', 'board-error': feedbackType === 'error' }">
       <div
         ref="slot1Ref"
-        class="target-slot clickable"
+        class="target-slot"
         :class="{ 'slot-active-hover': slot1Hover, 'slot-has-number': slot1Card }"
         @click="slot1Card && removeSlot(1)"
       >
@@ -478,7 +714,7 @@ function handleExit() {
 
       <div
         ref="slot2Ref"
-        class="target-slot clickable"
+        class="target-slot"
         :class="{ 'slot-active-hover': slot2Hover, 'slot-has-number': slot2Card }"
         @click="slot2Card && removeSlot(2)"
       >
@@ -502,7 +738,7 @@ function handleExit() {
       v-for="card in cards"
       :key="card.id"
       v-show="card.id !== slot1Card?.id && card.id !== slot2Card?.id"
-      class="giant-number-button clickable"
+      class="giant-number-button"
       :class="{ 'button-grabbed': card.isGrabbed, 'button-charging': hoveringCardId === card.id }"
       :style="{
         left: `${card.currentX}px`,
@@ -533,7 +769,7 @@ function handleExit() {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 5;
+  z-index: 40;
 }
 
 .game-hud-bar {

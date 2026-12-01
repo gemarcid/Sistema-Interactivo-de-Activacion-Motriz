@@ -4,27 +4,24 @@ import { playClickTone, playSelectTone } from '../../composables/useAudio'
 import BalloonOriginalCIF from '../games/balloons/BalloonOriginalCIF.vue'
 import BalloonColorGame from '../games/balloons/BalloonColorGame.vue'
 import MotrizWalkTestView from './MotrizWalkTestView.vue'
-import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
+import MotrizMoveRememberView from './MotrizMoveRememberView.vue'
 import MotrizMathOrderView from './MotrizMathOrderView.vue'
+import MotrizCalibrationView from './MotrizCalibrationView.vue'
+import MotrizCompletedView from './MotrizCompletedView.vue'
+import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
 import { movements } from '../../game/moveRemember/round'
 
-const emit = defineEmits(['back', 'open-move-remember', 'subgame-active'])
+const emit = defineEmits(['back', 'subgame-active', 'activity', 'view-progress'])
 const memoryIcon = movements.find(({ id }) => id === 'both-arms-up')
 
-function openMoveRemember() {
-  playSelectTone()
-  emit('open-move-remember')
-}
-
-function openMathOrder() {
-  playSelectTone()
-  emit('open-math-order')
-}
-
-const activeTab = ref('hub') // 'hub' | 'unach-cif' | 'alcanza-colores' | 'caminata-lenta'
+const activeTab = ref('hub')
+const balloonsCalibrated = ref(false)
+const unachCalibrated = ref(false)
+const completedResults = ref(null)
+const lastPlayedTab = ref('')
 
 watch(activeTab, (val) => {
-  emit('subgame-active', val !== 'hub')
+  emit('subgame-active', val !== 'hub' && val !== 'completed')
 })
 
 defineExpose({
@@ -35,7 +32,33 @@ defineExpose({
 
 function handleSelect(tab) {
   playSelectTone()
+  balloonsCalibrated.value = false
+  unachCalibrated.value = false
   activeTab.value = tab
+}
+
+function handleGameFinish(tab, payload = {}) {
+  lastPlayedTab.value = tab
+  completedResults.value = {
+    activityName: payload.activityName || 'Actividad Motriz',
+    score: payload.score ?? 0,
+    scoreLabel: payload.scoreLabel || 'Puntaje obtenido',
+    hits: payload.hits ?? payload.correctHits ?? 0,
+    requested: payload.requested ?? 0,
+    hitsLabel: payload.hitsLabel || 'Aciertos',
+    hitsText: payload.hitsText || '',
+    timeSpent: payload.timeSpent || '0:45',
+    stars: payload.stars ?? 3,
+  }
+  activeTab.value = 'completed'
+}
+
+function handleRepeatActivity() {
+  if (lastPlayedTab.value) {
+    handleSelect(lastPlayedTab.value)
+  } else {
+    activeTab.value = 'hub'
+  }
 }
 
 function handleBack() {
@@ -50,42 +73,90 @@ function handleBack() {
 
 <template>
   <div class="lab-container">
-    <!-- Sub-Game: UNACH CIF Test Game -->
-    <div v-if="activeTab === 'unach-cif'" class="subgame-wrapper cif-theme">
-      <BalloonOriginalCIF />
+    <div v-if="activeTab === 'ordena-numeros'" class="subgame-wrapper">
+      <MotrizMathOrderView
+        @finish="(res) => handleGameFinish('ordena-numeros', res)"
+        @exit="activeTab = 'hub'"
+      />
     </div>
 
-    <!-- Sub-Game: Balloon Color Game -->
+    <div v-else-if="activeTab === 'move-remember'" class="subgame-wrapper">
+      <MotrizMoveRememberView
+        finish-label="VER PUNTUACIÓN"
+        @finish="(res) => handleGameFinish('move-remember', res)"
+        @exit="activeTab = 'hub'"
+        @activity="(act) => emit('activity', act)"
+      />
+    </div>
+
+    <div v-else-if="activeTab === 'unach-cif'" class="subgame-wrapper cif-theme">
+      <MotrizCalibrationView
+        v-if="!unachCalibrated"
+        mode="full"
+        title="Desafío UNACH CIF"
+        lead-text="Calibración de cuerpo completo • Ubícate en el centro frente a la cámara"
+        button-text="COMENZAR DESAFÍO"
+        @start-play="unachCalibrated = true"
+        @exit="activeTab = 'hub'"
+      />
+      <BalloonOriginalCIF v-else />
+    </div>
+
     <div v-else-if="activeTab === 'alcanza-colores'" class="subgame-wrapper">
-      <BalloonColorGame @finish="activeTab = 'hub'" @exit="activeTab = 'hub'" />
+      <MotrizCalibrationView
+        v-if="!balloonsCalibrated"
+        mode="full"
+        title="Globos de Colores"
+        lead-text="Calibración de cuerpo completo • Espacio libre para levantar los brazos"
+        button-text="COMENZAR JUEGO"
+        @start-play="balloonsCalibrated = true"
+        @exit="activeTab = 'hub'"
+      />
+      <BalloonColorGame
+        v-else
+        @finish="(res) => handleGameFinish('alcanza-colores', {
+          activityName: 'Globos de Colores',
+          score: res?.score ?? 0,
+          scoreLabel: 'Puntaje obtenido',
+          hits: res?.correctHits ?? 0,
+          requested: (res?.correctHits ?? 0) + (res?.wrongHits ?? 0),
+          hitsLabel: 'Globos acertados',
+          timeSpent: res?.timeSpent || '0:45',
+          stars: res?.stars ?? 3,
+        })"
+        @exit="activeTab = 'hub'"
+      />
     </div>
 
-    <!-- Sub-Game: Caminata Lenta -->
     <div v-else-if="activeTab === 'caminata-lenta'" class="subgame-wrapper">
-      <MotrizWalkTestView @finish="activeTab = 'hub'" @exit="activeTab = 'hub'" />
+      <MotrizWalkTestView
+        finish-label="VER PUNTUACIÓN"
+        @finish="(res) => handleGameFinish('caminata-lenta', res)"
+        @exit="activeTab = 'hub'"
+        @activity="(act) => emit('activity', act)"
+      />
     </div>
 
-    <div v-else-if="activeTab === 'ordena-numeros'" class="subgame-wrapper">
-      <div class="subgame-nav">
-        <button type="button" class="btn-motriz-secondary btn-nav-back" @click="activeTab = 'hub'">
-          ← Volver a Zona de Pruebas
-        </button>
-        <span class="subgame-title">Ordena los Números</span>
-      </div>
-      <MotrizMathOrderView @finish="activeTab = 'hub'" @exit="activeTab = 'hub'" />
+    <div v-else-if="activeTab === 'completed'" class="completed-wrapper">
+      <MotrizCompletedView
+        :results="completedResults"
+        @choose-another="activeTab = 'hub'"
+        @repeat="handleRepeatActivity"
+        @view-progress="emit('view-progress')"
+        @menu="emit('back')"
+      />
     </div>
 
-    <!-- Lab Hub Main View -->
     <div v-else class="lab-hub-content">
       <div class="lab-header">
-        <h1 class="lab-title">Zona de Pruebas y Prototipos</h1>
+        <h1 class="lab-title">Nueva Partida • Selección de Actividad</h1>
         <p class="lab-subtitle">
-          Selecciona una actividad para practicar movimientos, memoria y coordinación.
+          Elige el juego más conveniente para el paciente. Cada actividad cuenta con calibración postural previa frente a la cámara.
         </p>
       </div>
 
       <div class="lab-cards-grid">
-        <div class="lab-card" @click="openMathOrder">
+        <div class="lab-card" @click="handleSelect('ordena-numeros')">
           <div class="card-pill-tag tag-ready">Listo para jugar</div>
           <div class="card-icon">🔢</div>
           <h3>Ordena los Números</h3>
@@ -97,7 +168,7 @@ function handleBack() {
           </button>
         </div>
 
-        <div class="lab-card" @click="openMoveRemember">
+        <div class="lab-card" @click="handleSelect('move-remember')">
           <div class="card-pill-tag tag-ready">Listo para jugar</div>
           <MotrizMovementIcon :arms="memoryIcon.arms" class="card-icon memory-icon" />
           <h3>Mueve y Recuerda</h3>
@@ -107,9 +178,8 @@ function handleBack() {
           </button>
         </div>
 
-        <!-- 2. Original UNACH CIF Game -->
         <div class="lab-card" @click="handleSelect('unach-cif')">
-          <div class="card-pill-tag tag-ready">Listo para Probar</div>
+          <div class="card-pill-tag tag-ready">Listo para jugar</div>
           <div class="card-icon">🎯</div>
           <h3>Desafío UNACH CIF</h3>
           <p>
@@ -120,9 +190,8 @@ function handleBack() {
           </button>
         </div>
 
-        <!-- 3. Balloon Color Target Game -->
         <div class="lab-card" @click="handleSelect('alcanza-colores')">
-          <div class="card-pill-tag tag-ready">Listo para Probar</div>
+          <div class="card-pill-tag tag-ready">Listo para jugar</div>
           <div class="card-icon">🎈</div>
           <h3>Globos de Colores</h3>
           <p>
@@ -133,16 +202,15 @@ function handleBack() {
           </button>
         </div>
 
-        <!-- 4. Prototipo de Caminata Lenta -->
         <div class="lab-card" @click="handleSelect('caminata-lenta')">
-          <div class="card-pill-tag tag-ready">Listo para Probar</div>
+          <div class="card-pill-tag tag-ready">Listo para jugar</div>
           <div class="card-icon">🚶</div>
           <h3>Prueba de Caminata Lenta</h3>
           <p>
             Medición de rendimiento biomecánico: intensidad de pasos, ángulos de rodillas/caderas y centro de gravedad.
           </p>
           <button type="button" class="btn-motriz-primary btn-launch">
-            Abrir Prototipo
+            Abrir Caminata Lenta
           </button>
         </div>
       </div>
@@ -163,6 +231,7 @@ function handleBack() {
   z-index: 10;
   display: flex;
   flex-direction: column;
+  flex: 1;
 }
 
 .lab-hub-content {
@@ -284,35 +353,21 @@ function handleBack() {
   font-size: 1.15rem;
 }
 
-/* Subgame */
 .subgame-wrapper {
-  flex-grow: 1;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 88px);
-  max-height: calc(100vh - 88px);
+  width: 100%;
+  height: 100%;
+  min-height: calc(100vh - 88px);
   overflow: hidden;
 }
 
-.subgame-nav {
+.completed-wrapper {
+  flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 24px;
-  background: rgba(255, 253, 249, 0.85);
-  backdrop-filter: blur(10px);
-  border-bottom: 2px solid var(--motriz-card-border);
-}
-
-.btn-nav-back {
-  padding: 8px 18px;
-  font-size: 1rem;
-}
-
-.subgame-title {
-  font-size: 1.1rem;
-  font-weight: 800;
-  color: var(--motriz-red-primary);
+  flex-direction: column;
+  width: 100%;
 }
 
 @media (max-width: 900px) {

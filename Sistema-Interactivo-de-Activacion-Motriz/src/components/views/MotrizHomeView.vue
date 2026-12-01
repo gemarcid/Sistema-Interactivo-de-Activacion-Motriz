@@ -4,7 +4,7 @@ import { useProfiles } from '../../composables/useProfiles'
 import { handCursorState } from '../../composables/useHandCursor'
 import { playClickTone, playSelectTone } from '../../composables/useAudio'
 
-const emit = defineEmits(['start-game', 'create-profile', 'open-evaluations', 'open-lab'])
+const emit = defineEmits(['start-game', 'create-profile', 'open-evaluations'])
 
 const { bodyDetected } = useCamera()
 const { activeProfile, isLeftHanded, isRightHanded, dominantHand, toggleDominantHand } = useProfiles()
@@ -22,11 +22,6 @@ function handleProfile() {
 function handleEvaluations() {
   playClickTone()
   emit('open-evaluations')
-}
-
-function handleLab() {
-  playClickTone()
-  emit('open-lab')
 }
 
 function handleToggleHand() {
@@ -177,7 +172,7 @@ function handleToggleHand() {
         </div>
         <div class="btn-text-content">
           <span class="btn-title-main">NUEVA PARTIDA</span>
-          <span class="btn-subtitle">Iniciar sesión y calibración</span>
+          <span class="btn-subtitle">Elegir actividad y calibración</span>
         </div>
       </button>
 
@@ -217,26 +212,6 @@ function handleToggleHand() {
         <div class="btn-text-content">
           <span class="btn-title-main">EVALUACIONES</span>
           <span class="btn-subtitle">Pruebas clínicas variadas</span>
-        </div>
-      </button>
-
-      <!-- BOTÓN 3: ZONA DE PRUEBAS / PROTOTIPOS -->
-      <button
-        type="button"
-        class="btn-motriz-secondary btn-lateral-action btn-lateral-lab"
-        title="Juegos de prueba originales y prototipos CIF"
-        @click="handleLab"
-      >
-        <div class="btn-icon-wrapper">
-          <svg class="action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <path d="M10 2v7.31L4.1 18.2A2 2 0 0 0 5.8 21h12.4a2 2 0 0 0 1.7-2.8L14 9.31V2"/>
-            <path d="M8.5 2h7"/>
-            <path d="M14 9.3l-3.5 5.2"/>
-          </svg>
-        </div>
-        <div class="btn-text-content">
-          <span class="btn-title-main">ZONA DE PRUEBAS</span>
-          <span class="btn-subtitle">Prototipos y simulaciones</span>
         </div>
       </button>
     </aside>

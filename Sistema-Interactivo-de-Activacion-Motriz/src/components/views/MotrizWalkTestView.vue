@@ -4,6 +4,13 @@ import { useCamera } from '../../composables/useCamera'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
 import { useActivityRecorder } from '../../composables/useActivityRecorder'
 
+const props = defineProps({
+  finishLabel: {
+    type: String,
+    default: 'FINALIZAR Y VOLVER',
+  },
+})
+
 const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const { bodyState, bodyDetected } = useCamera()
@@ -620,11 +627,24 @@ onBeforeUnmount(() => {
 
         <!-- ACCIONES ARRIBA DEL TEXTO PARA NO AGACHARSE -->
         <div class="summary-actions summary-actions-top">
-          <button type="button" class="btn-motriz-primary btn-advance-flow" @click="$emit('finish')">
+          <button
+            type="button"
+            class="btn-motriz-primary btn-advance-flow"
+            @click="$emit('finish', {
+              activityName: 'Prueba de Caminata Lenta',
+              score: metrics.steps,
+              scoreLabel: 'Pasos registrados',
+              hits: metrics.minTorsoHeightPct,
+              hitsText: `${metrics.minTorsoHeightPct}%`,
+              hitsLabel: 'Estabilidad postural',
+              timeSpent: '0:30',
+              stars: metrics.steps >= 15 ? 3 : (metrics.steps >= 5 ? 2 : 1),
+            })"
+          >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/>
             </svg>
-            <span>CONTINUAR AL DESCANSO</span>
+            <span>{{ finishLabel }}</span>
           </button>
           <button type="button" class="btn-motriz-secondary" @click="recalibrate">
             Repetir Prueba

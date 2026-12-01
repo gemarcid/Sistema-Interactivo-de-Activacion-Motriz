@@ -2,18 +2,11 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useProfiles } from './composables/useProfiles'
 import { useSessionReports } from './composables/useSessionReports'
-import { formatDuration } from './game/sessionReport'
 import MotrizBackgroundCamera from './components/layout/MotrizBackgroundCamera.vue'
 import MotrizHandCursor from './components/layout/MotrizHandCursor.vue'
 import MotrizHeader from './components/layout/MotrizHeader.vue'
 import MotrizHomeView from './components/views/MotrizHomeView.vue'
-import MotrizCalibrationView from './components/views/MotrizCalibrationView.vue'
-import MotrizWalkTestView from './components/views/MotrizWalkTestView.vue'
-import MotrizRestView from './components/views/MotrizRestView.vue'
-import MotrizMoveRememberView from './components/views/MotrizMoveRememberView.vue'
-import MotrizMathOrderView from './components/views/MotrizMathOrderView.vue'
 import MotrizEvaluationsView from './components/views/MotrizEvaluationsView.vue'
-import MotrizCompletedView from './components/views/MotrizCompletedView.vue'
 import MotrizTestingLabView from './components/views/MotrizTestingLabView.vue'
 import MotrizInitialForm from './components/forms/MotrizInitialForm.vue'
 import MotrizProfileModal from './components/modals/MotrizProfileModal.vue'
@@ -26,34 +19,20 @@ const reports = useSessionReports()
 onMounted(() => reports.retrySave().catch(() => {}))
 const starting = ref(false)
 const sessionMessage = ref('')
-const completedResults = computed(() => ({
-  score: reports.totals.value.correct,
-  hits: reports.totals.value.correct,
-  requested: reports.totals.value.requested,
-  timeSpent: formatDuration(reports.totals.value.activeSeconds),
-  stars: reports.totals.value.correct === reports.totals.value.requested && reports.totals.value.orderErrors === 0 ? 3 : 1,
-}))
 
-// Estado de la vista activa en el flujo de juego
-// 'home' -> 'walk-test' -> 'rest' -> 'move-remember' -> 'completed' | 'lab'
 const currentView = ref('home')
-const inGuidedSession = ref(false)
 const isLabSubgame = ref(false)
 const labRef = ref(null)
 const isEvalSubgame = ref(false)
 const evalRef = ref(null)
 
-// En cualquier modo de juego, la cabecera se auto-oculta y solo aparece al subir el mouse
 const isGameView = computed(() => {
-  return ['walk-test', 'move-remember', 'math-order', 'calibration'].includes(currentView.value) ||
-         (currentView.value === 'lab' && isLabSubgame.value) ||
+  return (currentView.value === 'lab' && isLabSubgame.value) ||
          (currentView.value === 'evaluations' && isEvalSubgame.value)
 })
 
-// Pantalla inicial del formulario del paciente (se muestra al iniciar o al solicitarlo)
 const showInitialForm = ref(true)
 
-// Modals
 const showProfileModal = ref(false)
 const showProgressModal = ref(false)
 const showSettingsModal = ref(false)
@@ -63,99 +42,38 @@ function handleInitialFormComplete() {
   showInitialForm.value = false
 }
 
-// Inicia el flujo guiado de la sesión: arranca en la caminata
 async function handleStartNewGame() {
   if (starting.value) return
   starting.value = true
   sessionMessage.value = ''
   try {
     await reports.startSession()
-    inGuidedSession.value = true
-    currentView.value = 'walk-test'
+    isLabSubgame.value = false
+    currentView.value = 'lab'
   } catch (error) {
     sessionMessage.value = error.message
   } finally {
     starting.value = false
-  }
-}
-
-// Al terminar la caminata (30s) -> pasa a la pantalla de descanso (30s)
-function handleWalkTestFinish() {
-  currentView.value = 'rest'
-}
-
-// Al confirmar continuar desde el descanso -> pasa a Mueve y Recuerda
-function handleRestContinue() {
-  currentView.value = 'move-remember'
-}
-
-function handleRestMathContinue() {
-  currentView.value = 'math-order'
-}
-
-// Al terminar la ronda de Mueve y Recuerda -> pasa a descanso o completado
-async function handleMoveRememberFinish() {
-  if (inGuidedSession.value) {
-    currentView.value = 'rest-math'
-    return
-  }
-  currentView.value = 'completed'
-  await nextTick()
-  reports.closeSession('FINALIZADA').catch(() => {})
-}
-
-async function handleMathOrderFinish() {
-  const wasGuided = inGuidedSession.value
-  inGuidedSession.value = false
-  currentView.value = 'completed'
-  await nextTick()
-  if (wasGuided) {
-    reports.closeSession('FINALIZADA').catch(() => {})
   }
 }
 
 function handleOpenEvaluations() {
-  inGuidedSession.value = false
   isEvalSubgame.value = false
   currentView.value = 'evaluations'
 }
 
-function handleOpenLab() {
-  inGuidedSession.value = false
-  isLabSubgame.value = false
-  currentView.value = 'lab'
-}
-
 async function handleOpenOriginalCIF() {
   showSettingsModal.value = false
-  inGuidedSession.value = false
-  isLabSubgame.value = false
-  currentView.value = 'lab'
-  await nextTick()
-  reports.closeSession('CANCELADA').catch(() => {})
+  await handleStartNewGame()
 }
 
 async function handleExitToHome() {
-  inGuidedSession.value = false
   isLabSubgame.value = false
   isEvalSubgame.value = false
   currentView.value = 'home'
   await nextTick()
-  reports.closeSession('CANCELADA').catch(() => {})
-}
-
-async function handleOpenMemory() {
-  if (starting.value) return
-  starting.value = true
-  sessionMessage.value = ''
-  try {
-    await reports.startSession()
-    currentView.value = 'move-remember'
-  } catch (error) {
-    sessionMessage.value = error.message
-  } finally {
-    starting.value = false
-  }
+  const hasActivities = (reports.session.value?.snapshot?.activities?.length || 0) > 0
+  reports.closeSession(hasActivities ? 'FINALIZADA' : 'CANCELADA').catch(() => {})
 }
 
 function handleHeaderBack() {
@@ -185,9 +103,8 @@ function handleHeaderBack() {
 
     <!-- 3. TOP ASISTENCIA MOTRIZ HEADER (Auto-ocultable en juegos) -->
     <MotrizHeader
-      v-if="currentView !== 'completed'"
       :show-back="currentView !== 'home' || isLabSubgame || isEvalSubgame"
-      :back-label="isLabSubgame ? 'Volver a Zona de Pruebas' : (isEvalSubgame ? 'Volver a Evaluaciones' : (currentView === 'home' ? '' : 'Salir al Menú'))"
+      :back-label="isLabSubgame ? 'Volver a Nueva Partida' : (isEvalSubgame ? 'Volver a Evaluaciones' : (currentView === 'home' ? '' : 'Salir al Menú'))"
       :autohide="isGameView"
       @back="handleHeaderBack"
       @open-settings="showSettingsModal = true"
@@ -204,57 +121,21 @@ function handleHeaderBack() {
       </button>
     </div>
 
-    <!-- 4. ACTIVE VIEW LAYER (Flujo interactivo guiado) -->
     <main class="motriz-main-stage">
-      <!-- 1. Menú Principal -->
       <MotrizHomeView
         v-if="currentView === 'home'"
         @start-game="handleStartNewGame"
         @create-profile="showInitialForm = true"
         @open-evaluations="handleOpenEvaluations"
-        @open-lab="handleOpenLab"
       />
 
-      <!-- 2. Flujo Paso 1: Caminata Test (con silueta cintura para abajo + botón comenzar arriba) -->
-      <MotrizWalkTestView
-        v-else-if="currentView === 'walk-test'"
-        @finish="handleWalkTestFinish"
-        @exit="handleExitToHome"
+      <MotrizTestingLabView
+        v-else-if="currentView === 'lab'"
+        ref="labRef"
+        @back="handleExitToHome"
+        @subgame-active="(active) => isLabSubgame = active"
         @activity="reports.recordActivity"
-      />
-
-      <!-- 3. Flujo Paso 2: Descanso de 30s (pregunta si continuar o 30s más en bucle + botón arriba) -->
-      <MotrizRestView
-        v-else-if="currentView === 'rest'"
-        :duration="30"
-        next-label="Siguiente: Mueve y Recuerda"
-        @continue="handleRestContinue"
-        @exit="handleExitToHome"
-        @activity="reports.recordActivity"
-      />
-
-      <!-- 4. Flujo Paso 3: Mueve y Recuerda (con silueta cintura para arriba + botón comenzar arriba) -->
-      <MotrizMoveRememberView
-        v-else-if="currentView === 'move-remember'"
-        :finish-label="inGuidedSession ? 'SIGUIENTE JUEGO: ORDENA LOS NÚMEROS' : 'FINALIZAR SESIÓN'"
-        @finish="handleMoveRememberFinish"
-        @exit="handleExitToHome"
-        @activity="reports.recordActivity"
-      />
-
-      <MotrizRestView
-        v-else-if="currentView === 'rest-math'"
-        :duration="30"
-        next-label="Siguiente: Ordena los Números"
-        @continue="handleRestMathContinue"
-        @exit="handleExitToHome"
-        @activity="reports.recordActivity"
-      />
-
-      <MotrizMathOrderView
-        v-else-if="currentView === 'math-order'"
-        @finish="handleMathOrderFinish"
-        @exit="handleExitToHome"
+        @view-progress="showProgressModal = true"
       />
 
       <MotrizEvaluationsView
@@ -263,33 +144,6 @@ function handleHeaderBack() {
         @back="handleExitToHome"
         @subgame-active="(active) => isEvalSubgame = active"
         @activity="reports.recordActivity"
-      />
-
-      <!-- 5. Flujo Paso 4: Sesión Completada (Trofeo, estrellas, felicitaciones) -->
-      <MotrizCompletedView
-        v-else-if="currentView === 'completed'"
-        @menu="handleExitToHome"
-        @next-level="handleStartNewGame"
-        @finish="handleExitToHome"
-        :results="completedResults"
-        @view-progress="showProgressModal = true"
-      />
-
-      <!-- Calibración Independiente (si se invoca aisladamente) -->
-      <MotrizCalibrationView
-        v-else-if="currentView === 'calibration'"
-        @start-play="handleWalkTestFinish"
-        @exit="handleExitToHome"
-      />
-
-      <!-- Zona de Pruebas y Prototipos CIF -->
-      <MotrizTestingLabView
-        v-else-if="currentView === 'lab'"
-        ref="labRef"
-        @back="handleExitToHome"
-        @subgame-active="(active) => isLabSubgame = active"
-        @open-move-remember="currentView = 'move-remember'"
-        @open-math-order="currentView = 'math-order'"
       />
     </main>
 
