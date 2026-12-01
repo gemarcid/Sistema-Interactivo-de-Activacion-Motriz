@@ -35,6 +35,12 @@ const slot1Ref = ref(null)
 const slot2Ref = ref(null)
 const canvasRef = ref(null)
 
+const hoveringCardId = ref(null)
+const grabProgress = ref(0)
+let hoverGrabCounter = 0
+let lostHandFrames = 0
+const REQUIRED_GRAB_FRAMES = 25
+
 let animFrameId = null
 let checkTimeout = null
 let slot1Dwell = 0
@@ -159,21 +165,52 @@ function updateCardPhysics(hand) {
       if (dist2 < 100) slot2Hover.value = true
     }
 
-    const distToHome = Math.hypot(hand.x - card.homeX, hand.y - card.homeY)
-    const isRestingHand = hand.y > (window.innerHeight || 800) * 0.84
-
-    if (!hand.active || isRestingHand || distToHome < 50) {
-      releaseCard(card)
+    if (!hand.active) {
+      lostHandFrames++
+      if (lostHandFrames > 20) {
+        releaseCard(card)
+        lostHandFrames = 0
+      }
+    } else {
+      lostHandFrames = 0
+      const isRestingHand = hand.y > (window.innerHeight || 800) * 0.88
+      if (isRestingHand) {
+        releaseCard(card)
+      }
     }
   } else if (hand.active) {
+    let closestCard = null
+    let closestDist = Infinity
+
     for (const card of cards.value) {
       if (card.id === slot1Card.value?.id || card.id === slot2Card.value?.id) continue
 
       const dist = Math.hypot(hand.x - card.currentX, hand.y - card.currentY)
-      if (dist < 75) {
-        grabCard(card)
-        break
+      if (dist < 85 && dist < closestDist) {
+        closestDist = dist
+        closestCard = card
       }
+    }
+
+    if (closestCard) {
+      if (hoveringCardId.value === closestCard.id) {
+        hoverGrabCounter++
+        grabProgress.value = Math.min(1, hoverGrabCounter / REQUIRED_GRAB_FRAMES)
+        if (hoverGrabCounter >= REQUIRED_GRAB_FRAMES) {
+          grabCard(closestCard)
+          hoveringCardId.value = null
+          hoverGrabCounter = 0
+          grabProgress.value = 0
+        }
+      } else {
+        hoveringCardId.value = closestCard.id
+        hoverGrabCounter = 1
+        grabProgress.value = hoverGrabCounter / REQUIRED_GRAB_FRAMES
+      }
+    } else {
+      hoveringCardId.value = null
+      hoverGrabCounter = 0
+      grabProgress.value = 0
     }
 
     if (s1Rect && slot1Card.value) {
@@ -370,6 +407,17 @@ function drawHandOverlay(hand) {
     })
   }
 
+  if (hand.active && hoveringCardId.value && grabProgress.value > 0) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(hand.x, hand.y, 44, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * grabProgress.value)
+    ctx.strokeStyle = '#F59E0B'
+    ctx.lineWidth = 6
+    ctx.lineCap = 'round'
+    ctx.stroke()
+    ctx.restore()
+  }
+
   if (hand.active && grabbedCard.value) {
     ctx.save()
     ctx.beginPath()
@@ -455,7 +503,7 @@ function handleExit() {
       :key="card.id"
       v-show="card.id !== slot1Card?.id && card.id !== slot2Card?.id"
       class="giant-number-button clickable"
-      :class="{ 'button-grabbed': card.isGrabbed }"
+      :class="{ 'button-grabbed': card.isGrabbed, 'button-charging': hoveringCardId === card.id }"
       :style="{
         left: `${card.currentX}px`,
         top: `${card.currentY}px`,
@@ -728,6 +776,12 @@ function handleExit() {
   box-shadow:
     inset 0 3px 3px rgba(255, 255, 255, 1),
     0 16px 36px rgba(140, 29, 44, 0.32);
+}
+
+.giant-number-button.button-charging {
+  border-color: var(--motriz-gold);
+  transform: scale(1.08);
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.5);
 }
 
 .giant-number-button.button-grabbed {

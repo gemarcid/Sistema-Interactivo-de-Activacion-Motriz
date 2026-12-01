@@ -9,6 +9,10 @@ const props = defineProps({
     type: Number,
     default: 30,
   },
+  nextLabel: {
+    type: String,
+    default: 'Siguiente: Mueve y Recuerda',
+  },
 })
 
 const emit = defineEmits(['continue', 'exit', 'activity'])
@@ -102,7 +106,7 @@ function handleExit() {
           </div>
           <div class="btn-text-content">
             <span class="btn-title-main">CONTINUAR AL SIGUIENTE JUEGO</span>
-            <span class="btn-subtitle">Siguiente: Mueve y Recuerda</span>
+            <span class="btn-subtitle">{{ nextLabel }}</span>
           </div>
         </button>
 
