@@ -1,10 +1,13 @@
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { initializePoseDetector } from '../services/poseDetector'
 import { buildBodyInteraction } from '../game/bodyCollision'
 import { useHandCursor } from './useHandCursor'
 
 // Global shared camera state so navigating between views does not reset or flicker the webcam
 const stream = ref(null)
+const secondaryStream = ref(null)
+const secondaryCameraId = ref('')
+const isSecondaryCameraActive = computed(() => Boolean(secondaryStream.value?.active))
 const isCameraActive = ref(false)
 const isLoadingDetector = ref(false)
 const isDetectorReady = ref(false)
@@ -29,6 +32,7 @@ const bodyState = reactive({
 
 let detector = null
 let sharedVideoEl = null
+let sharedSecondaryVideoEl = null
 let lastVideoTimestamp = 0
 
 export function useCamera() {
@@ -130,6 +134,24 @@ export function useCamera() {
   async function switchCamera(deviceId) {
     if (!deviceId || deviceId === selectedCameraId.value) return true
 
+    if (deviceId === secondaryCameraId.value && secondaryStream.value) {
+      const previousPrimaryStream = stream.value
+      const previousPrimaryId = selectedCameraId.value
+      stream.value = secondaryStream.value
+      selectedCameraId.value = deviceId
+      secondaryStream.value = previousPrimaryStream
+      secondaryCameraId.value = previousPrimaryId
+      if (sharedVideoEl) {
+        sharedVideoEl.srcObject = stream.value
+        sharedVideoEl.play().catch(() => {})
+      }
+      if (sharedSecondaryVideoEl && secondaryStream.value) {
+        sharedSecondaryVideoEl.srcObject = secondaryStream.value
+        sharedSecondaryVideoEl.play().catch(() => {})
+      }
+      return true
+    }
+
     const previousDeviceId = selectedCameraId.value
     selectedCameraId.value = deviceId
     const switched = await initCamera(sharedVideoEl)
@@ -137,11 +159,66 @@ export function useCamera() {
     return switched
   }
 
+  async function setSecondaryCamera(deviceId) {
+    if (!deviceId) {
+      if (secondaryStream.value) secondaryStream.value.getTracks().forEach((track) => track.stop())
+      secondaryStream.value = null
+      secondaryCameraId.value = ''
+      if (sharedSecondaryVideoEl) sharedSecondaryVideoEl.srcObject = null
+      return true
+    }
+
+    if (deviceId === selectedCameraId.value) {
+      cameraError.value = 'Selecciona una cámara distinta para la segunda vista.'
+      return false
+    }
+    if (deviceId === secondaryCameraId.value && secondaryStream.value?.active) return true
+
+    try {
+      cameraError.value = ''
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      })
+      const previousStream = secondaryStream.value
+      if (sharedSecondaryVideoEl) {
+        sharedSecondaryVideoEl.srcObject = nextStream
+        await sharedSecondaryVideoEl.play()
+      }
+      secondaryStream.value = nextStream
+      secondaryCameraId.value = deviceId
+      if (previousStream && previousStream !== nextStream) {
+        previousStream.getTracks().forEach((track) => track.stop())
+      }
+      return true
+    } catch (error) {
+      console.error('Error al iniciar la segunda cámara:', error)
+      cameraError.value = error?.name === 'NotAllowedError'
+        ? 'Permiso denegado para la segunda cámara.'
+        : error?.name === 'NotReadableError'
+          ? 'La segunda cámara está ocupada por otra aplicación.'
+          : 'No se pudo iniciar la segunda cámara.'
+      return false
+    }
+  }
+
   function attachVideo(videoElement) {
     sharedVideoEl = videoElement
     if (sharedVideoEl && stream.value) {
       sharedVideoEl.srcObject = stream.value
       sharedVideoEl.play().catch(() => {})
+    }
+  }
+
+  function attachSecondaryVideo(videoElement) {
+    sharedSecondaryVideoEl = videoElement
+    if (sharedSecondaryVideoEl && secondaryStream.value) {
+      sharedSecondaryVideoEl.srcObject = secondaryStream.value
+      sharedSecondaryVideoEl.play().catch(() => {})
     }
   }
 
@@ -242,11 +319,19 @@ export function useCamera() {
       stream.value.getTracks().forEach((track) => track.stop())
       stream.value = null
     }
+    if (secondaryStream.value) {
+      secondaryStream.value.getTracks().forEach((track) => track.stop())
+      secondaryStream.value = null
+      secondaryCameraId.value = ''
+    }
     isCameraActive.value = false
   }
 
   return {
     stream,
+    secondaryStream,
+    secondaryCameraId,
+    isSecondaryCameraActive,
     isCameraActive,
     isLoadingDetector,
     isDetectorReady,
@@ -260,7 +345,9 @@ export function useCamera() {
     initCamera,
     refreshCameras,
     switchCamera,
+    setSecondaryCamera,
     attachVideo,
+    attachSecondaryVideo,
     processVideoFrame,
     stopCamera,
   }

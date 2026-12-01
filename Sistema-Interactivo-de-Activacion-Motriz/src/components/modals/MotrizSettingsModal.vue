@@ -11,7 +11,14 @@ const showSkeleton = ref(true)
 const highContrast = ref(false)
 const cameraChanging = ref(false)
 const cameraStatus = ref('')
-const { availableCameras, selectedCameraId, refreshCameras, switchCamera } = useCamera()
+const {
+  availableCameras,
+  selectedCameraId,
+  secondaryCameraId,
+  refreshCameras,
+  switchCamera,
+  setSecondaryCamera,
+} = useCamera()
 
 onMounted(() => {
   refreshCameras()
@@ -25,8 +32,18 @@ async function handleCameraChange(event) {
   cameraStatus.value = 'Cambiando cámara…'
   const switched = await switchCamera(nextDeviceId)
   cameraStatus.value = switched
-    ? 'Cámara lista para la prueba.'
+    ? 'Vista principal actualizada.'
     : 'No se pudo abrir esa cámara. Revisa que siga conectada y prueba de nuevo.'
+  cameraChanging.value = false
+}
+
+async function handleSecondaryCameraChange(event) {
+  cameraChanging.value = true
+  cameraStatus.value = event.target.value ? 'Conectando segunda cámara…' : 'Cerrando segunda vista…'
+  const connected = await setSecondaryCamera(event.target.value)
+  cameraStatus.value = connected
+    ? (event.target.value ? 'Las dos cámaras están activas.' : 'Se dejó activa una cámara.')
+    : 'No se pudo abrir la segunda cámara. Confirma que no esté ocupada por otra aplicación.'
   cameraChanging.value = false
 }
 
@@ -58,8 +75,8 @@ function handleOpenOriginalCIF() {
         <!-- Camera selection -->
         <div class="setting-item camera-setting-item">
           <div class="camera-setting-copy">
-            <strong class="item-title">Cámara para la prueba</strong>
-            <p class="item-desc">Elige la vista que cubra mejor el movimiento de la persona.</p>
+            <strong class="item-title">Vista principal</strong>
+            <p class="item-desc">Esta cámara entrega el seguimiento corporal principal.</p>
             <p v-if="cameraStatus" class="camera-status" role="status">{{ cameraStatus }}</p>
           </div>
           <div class="camera-controls">
@@ -83,6 +100,32 @@ function handleOpenOriginalCIF() {
             >
               Actualizar
             </button>
+          </div>
+        </div>
+
+        <div class="setting-item camera-setting-item">
+          <div class="camera-setting-copy">
+            <strong class="item-title">Segunda cámara</strong>
+            <p class="item-desc">Actívala para mostrar ambas vistas lado a lado.</p>
+          </div>
+          <div class="camera-controls">
+            <select
+              class="camera-select"
+              :value="secondaryCameraId"
+              :disabled="cameraChanging || availableCameras.length < 2"
+              aria-label="Seleccionar segunda cámara"
+              @change="handleSecondaryCameraChange"
+            >
+              <option value="">Sin segunda cámara</option>
+              <option
+                v-for="(camera, index) in availableCameras"
+                :key="camera.deviceId || index"
+                :value="camera.deviceId"
+                :disabled="camera.deviceId === selectedCameraId"
+              >
+                {{ camera.label }}{{ camera.deviceId === selectedCameraId ? ' (vista principal)' : '' }}
+              </option>
+            </select>
           </div>
         </div>
 
