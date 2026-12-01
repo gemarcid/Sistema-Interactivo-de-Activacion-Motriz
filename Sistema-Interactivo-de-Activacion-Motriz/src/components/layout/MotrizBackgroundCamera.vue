@@ -9,23 +9,28 @@ defineProps({
 })
 
 const videoRef = ref(null)
+const secondaryVideoRef = ref(null)
 const canvasRef = ref(null)
 let animId = null
 
 const {
   stream,
+  secondaryStream,
+  isSecondaryCameraActive,
   isCameraActive,
   isLoadingDetector,
   cameraError,
   bodyDetected,
   bodyState,
   initCamera,
+  attachSecondaryVideo,
   processVideoFrame,
 } = useCamera()
 
 onMounted(async () => {
   if (videoRef.value) {
     await initCamera(videoRef.value)
+    attachSecondaryVideo(secondaryVideoRef.value)
     startCameraLoop()
   }
 })
@@ -50,6 +55,16 @@ function startCameraLoop() {
         if (stream.value && video.srcObject !== stream.value) {
           video.srcObject = stream.value
           video.play().catch(() => {})
+        }
+      }
+
+      const secondaryVideo = secondaryVideoRef.value
+      if (secondaryVideo) {
+        if (secondaryStream.value && secondaryVideo.srcObject !== secondaryStream.value) {
+          secondaryVideo.srcObject = secondaryStream.value
+          secondaryVideo.play().catch(() => {})
+        } else if (!secondaryStream.value && secondaryVideo.srcObject) {
+          secondaryVideo.srcObject = null
         }
       }
 
@@ -136,18 +151,33 @@ function drawBodySkeleton(ctx) {
 
 <template>
   <div class="fullscreen-camera-layer">
-    <!-- Fullscreen Live Webcam Video (Mirrored like a mirror) -->
-    <video
-      ref="videoRef"
-      playsinline
-      muted
-      class="fullscreen-video mirror-feed"
-    ></video>
+    <div class="camera-feed-grid" :class="{ 'dual-camera': isSecondaryCameraActive }">
+      <section class="camera-pane">
+        <video
+          ref="videoRef"
+          playsinline
+          muted
+          class="fullscreen-video mirror-feed"
+        ></video>
+        <span v-if="isSecondaryCameraActive" class="camera-pane-label">Vista principal</span>
+      </section>
 
-    <!-- Fullscreen Pose Tracking Overlay Canvas (Rendered directly with aligned mirrored coordinates) -->
+      <section v-if="isSecondaryCameraActive" class="camera-pane secondary-pane">
+        <video
+          ref="secondaryVideoRef"
+          playsinline
+          muted
+          class="fullscreen-video mirror-feed"
+        ></video>
+        <span class="camera-pane-label">Vista complementaria</span>
+      </section>
+    </div>
+
+    <!-- Pose tracking remains aligned with the primary view. -->
     <canvas
       ref="canvasRef"
       class="fullscreen-canvas"
+      :class="{ 'dual-camera-canvas': isSecondaryCameraActive }"
     ></canvas>
 
     <!-- Warm Vignette (semi-transparent so the body and skeleton remain crystal clear) -->
@@ -189,6 +219,40 @@ function drawBodySkeleton(ctx) {
   background-color: #1a0e10;
 }
 
+.camera-feed-grid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 3px;
+  background: #1a0e10;
+}
+
+.camera-pane {
+  position: relative;
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: #1a0e10;
+}
+
+.dual-camera .camera-pane {
+  flex-basis: 50%;
+}
+
+.camera-pane-label {
+  position: absolute;
+  left: 18px;
+  top: 18px;
+  z-index: 2;
+  padding: 7px 12px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(20, 15, 16, 0.72);
+  font-size: 0.9rem;
+  font-weight: 800;
+  pointer-events: none;
+}
+
 .fullscreen-video {
   position: absolute;
   inset: 0;
@@ -209,6 +273,11 @@ function drawBodySkeleton(ctx) {
   height: 100%;
   pointer-events: none;
   /* Not scaleX flipped, because bodyCollision.mapLandmark already calculates mirrored coordinates */
+}
+
+.dual-camera-canvas {
+  right: auto;
+  width: calc(50% - 1.5px);
 }
 
 /* Warm Ambient Vignette: subtle cream gradient at the extreme top & bottom */

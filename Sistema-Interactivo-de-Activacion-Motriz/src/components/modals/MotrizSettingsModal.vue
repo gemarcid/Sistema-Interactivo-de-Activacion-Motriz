@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { playClickTone } from '../../composables/useAudio'
+import { useCamera } from '../../composables/useCamera'
 
 const emit = defineEmits(['close', 'open-original-cif'])
 
@@ -8,6 +9,48 @@ const soundEnabled = ref(true)
 const mirrorMode = ref(true)
 const showSkeleton = ref(true)
 const highContrast = ref(false)
+const cameraChanging = ref(false)
+const cameraStatus = ref('')
+const {
+  availableCameras,
+  selectedCameraId,
+  secondaryCameraId,
+  refreshCameras,
+  switchCamera,
+  setSecondaryCamera,
+} = useCamera()
+
+onMounted(() => {
+  refreshCameras()
+})
+
+async function handleCameraChange(event) {
+  const nextDeviceId = event.target.value
+  if (!nextDeviceId) return
+
+  cameraChanging.value = true
+  cameraStatus.value = 'Cambiando cámara…'
+  const switched = await switchCamera(nextDeviceId)
+  cameraStatus.value = switched
+    ? 'Vista principal actualizada.'
+    : 'No se pudo abrir esa cámara. Revisa que siga conectada y prueba de nuevo.'
+  cameraChanging.value = false
+}
+
+async function handleSecondaryCameraChange(event) {
+  cameraChanging.value = true
+  cameraStatus.value = event.target.value ? 'Conectando segunda cámara…' : 'Cerrando segunda vista…'
+  const connected = await setSecondaryCamera(event.target.value)
+  cameraStatus.value = connected
+    ? (event.target.value ? 'Las dos cámaras están activas.' : 'Se dejó activa una cámara.')
+    : 'No se pudo abrir la segunda cámara. Confirma que no esté ocupada por otra aplicación.'
+  cameraChanging.value = false
+}
+
+async function handleRefreshCameras() {
+  await refreshCameras()
+  cameraStatus.value = `${availableCameras.value.length} cámara(s) disponible(s).`
+}
 
 function handleClose() {
   playClickTone()
@@ -29,6 +72,63 @@ function handleOpenOriginalCIF() {
       </div>
 
       <div class="settings-list">
+        <!-- Camera selection -->
+        <div class="setting-item camera-setting-item">
+          <div class="camera-setting-copy">
+            <strong class="item-title">Vista principal</strong>
+            <p class="item-desc">Esta cámara entrega el seguimiento corporal principal.</p>
+            <p v-if="cameraStatus" class="camera-status" role="status">{{ cameraStatus }}</p>
+          </div>
+          <div class="camera-controls">
+            <select
+              class="camera-select"
+              :value="selectedCameraId"
+              :disabled="cameraChanging || availableCameras.length === 0"
+              aria-label="Seleccionar cámara para la prueba"
+              @change="handleCameraChange"
+            >
+              <option v-for="(camera, index) in availableCameras" :key="camera.deviceId || index" :value="camera.deviceId">
+                {{ camera.label }}
+              </option>
+              <option v-if="availableCameras.length === 0" value="">No se detectaron cámaras</option>
+            </select>
+            <button
+              type="button"
+              class="btn-motriz-secondary camera-refresh-btn"
+              :disabled="cameraChanging"
+              @click="handleRefreshCameras"
+            >
+              Actualizar
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-item camera-setting-item">
+          <div class="camera-setting-copy">
+            <strong class="item-title">Segunda cámara</strong>
+            <p class="item-desc">Actívala para mostrar ambas vistas lado a lado.</p>
+          </div>
+          <div class="camera-controls">
+            <select
+              class="camera-select"
+              :value="secondaryCameraId"
+              :disabled="cameraChanging || availableCameras.length < 2"
+              aria-label="Seleccionar segunda cámara"
+              @change="handleSecondaryCameraChange"
+            >
+              <option value="">Sin segunda cámara</option>
+              <option
+                v-for="(camera, index) in availableCameras"
+                :key="camera.deviceId || index"
+                :value="camera.deviceId"
+                :disabled="camera.deviceId === selectedCameraId"
+              >
+                {{ camera.label }}{{ camera.deviceId === selectedCameraId ? ' (vista principal)' : '' }}
+              </option>
+            </select>
+          </div>
+        </div>
+
         <!-- Sound effects -->
         <div class="setting-item">
           <div>
@@ -148,6 +248,45 @@ function handleOpenOriginalCIF() {
   flex-direction: column;
   gap: 16px;
   margin-bottom: 28px;
+}
+
+.camera-setting-item {
+  align-items: flex-start;
+}
+
+.camera-setting-copy {
+  min-width: 0;
+}
+
+.camera-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(42%, 220px);
+  flex-shrink: 0;
+}
+
+.camera-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1.5px solid #D8C6B7;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--motriz-text-primary, #3D302B);
+  font: inherit;
+}
+
+.camera-refresh-btn {
+  min-height: 40px;
+  padding: 7px 12px;
+}
+
+.camera-status {
+  margin: 8px 0 0;
+  color: var(--motriz-text-muted, #71645D);
+  font-size: 0.9rem;
 }
 
 .setting-item {
