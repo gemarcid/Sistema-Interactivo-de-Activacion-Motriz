@@ -1,14 +1,19 @@
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { initializePoseDetector } from '../services/poseDetector'
 import { buildBodyInteraction } from '../game/bodyCollision'
 import { useHandCursor } from './useHandCursor'
 
 // Global shared camera state so navigating between views does not reset or flicker the webcam
 const stream = ref(null)
+const secondaryStream = ref(null)
+const secondaryCameraId = ref('')
+const isSecondaryCameraActive = computed(() => Boolean(secondaryStream.value?.active))
 const isCameraActive = ref(false)
 const isLoadingDetector = ref(false)
 const isDetectorReady = ref(false)
 const cameraError = ref('')
+const availableCameras = ref([])
+const selectedCameraId = ref('')
 const bodyDetected = ref(false)
 const isAligned = ref(false) // Whether user is centered inside calibration silhouette
 const alignmentScore = ref(0) // 0 to 100%
@@ -27,17 +32,41 @@ const bodyState = reactive({
 
 let detector = null
 let sharedVideoEl = null
+let sharedSecondaryVideoEl = null
 let lastVideoTimestamp = 0
 
 export function useCamera() {
+  async function refreshCameras() {
+    if (!navigator.mediaDevices?.enumerateDevices) return []
+
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      availableCameras.value = devices
+        .filter((device) => device.kind === 'videoinput')
+        .map((device, index) => ({
+          deviceId: device.deviceId,
+          label: device.label || `Cámara ${index + 1}`,
+        }))
+
+      const activeDeviceId = stream.value?.getVideoTracks?.()[0]?.getSettings?.().deviceId
+      if (activeDeviceId) selectedCameraId.value = activeDeviceId
+      return availableCameras.value
+    } catch (error) {
+      console.warn('No se pudieron enumerar las cámaras:', error)
+      return []
+    }
+  }
+
   async function initCamera(videoElement) {
     if (videoElement) {
       sharedVideoEl = videoElement
     }
 
     const hasLiveTracks = stream.value?.getVideoTracks()?.some((t) => t.readyState === 'live')
+    const activeDeviceId = stream.value?.getVideoTracks?.()[0]?.getSettings?.().deviceId
+    const requestedDeviceMatches = !selectedCameraId.value || !activeDeviceId || activeDeviceId === selectedCameraId.value
 
-    if (stream.value && stream.value.active && hasLiveTracks && sharedVideoEl) {
+    if (stream.value && stream.value.active && hasLiveTracks && sharedVideoEl && requestedDeviceMatches) {
       if (sharedVideoEl.srcObject !== stream.value) {
         sharedVideoEl.srcObject = stream.value
       }
@@ -59,16 +88,25 @@ export function useCamera() {
         isDetectorReady.value = true
       }
 
-      if (!stream.value || !stream.value.active || !hasLiveTracks) {
+      if (!stream.value || !stream.value.active || !hasLiveTracks || !requestedDeviceMatches) {
         const mediaStream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: 'user',
+            ...(selectedCameraId.value ? { deviceId: { exact: selectedCameraId.value } } : { facingMode: 'user' }),
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
           audio: false,
         })
+        const previousStream = stream.value
+        if (sharedVideoEl) {
+          sharedVideoEl.srcObject = mediaStream
+          await sharedVideoEl.play()
+        }
         stream.value = mediaStream
+        if (previousStream && previousStream !== mediaStream) {
+          previousStream.getTracks().forEach((track) => track.stop())
+        }
+        await refreshCameras()
       }
 
       if (sharedVideoEl && stream.value) {
@@ -93,11 +131,94 @@ export function useCamera() {
     }
   }
 
+  async function switchCamera(deviceId) {
+    if (!deviceId || deviceId === selectedCameraId.value) return true
+
+    if (deviceId === secondaryCameraId.value && secondaryStream.value) {
+      const previousPrimaryStream = stream.value
+      const previousPrimaryId = selectedCameraId.value
+      stream.value = secondaryStream.value
+      selectedCameraId.value = deviceId
+      secondaryStream.value = previousPrimaryStream
+      secondaryCameraId.value = previousPrimaryId
+      if (sharedVideoEl) {
+        sharedVideoEl.srcObject = stream.value
+        sharedVideoEl.play().catch(() => {})
+      }
+      if (sharedSecondaryVideoEl && secondaryStream.value) {
+        sharedSecondaryVideoEl.srcObject = secondaryStream.value
+        sharedSecondaryVideoEl.play().catch(() => {})
+      }
+      return true
+    }
+
+    const previousDeviceId = selectedCameraId.value
+    selectedCameraId.value = deviceId
+    const switched = await initCamera(sharedVideoEl)
+    if (!switched) selectedCameraId.value = previousDeviceId
+    return switched
+  }
+
+  async function setSecondaryCamera(deviceId) {
+    if (!deviceId) {
+      if (secondaryStream.value) secondaryStream.value.getTracks().forEach((track) => track.stop())
+      secondaryStream.value = null
+      secondaryCameraId.value = ''
+      if (sharedSecondaryVideoEl) sharedSecondaryVideoEl.srcObject = null
+      return true
+    }
+
+    if (deviceId === selectedCameraId.value) {
+      cameraError.value = 'Selecciona una cámara distinta para la segunda vista.'
+      return false
+    }
+    if (deviceId === secondaryCameraId.value && secondaryStream.value?.active) return true
+
+    try {
+      cameraError.value = ''
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      })
+      const previousStream = secondaryStream.value
+      if (sharedSecondaryVideoEl) {
+        sharedSecondaryVideoEl.srcObject = nextStream
+        await sharedSecondaryVideoEl.play()
+      }
+      secondaryStream.value = nextStream
+      secondaryCameraId.value = deviceId
+      if (previousStream && previousStream !== nextStream) {
+        previousStream.getTracks().forEach((track) => track.stop())
+      }
+      return true
+    } catch (error) {
+      console.error('Error al iniciar la segunda cámara:', error)
+      cameraError.value = error?.name === 'NotAllowedError'
+        ? 'Permiso denegado para la segunda cámara.'
+        : error?.name === 'NotReadableError'
+          ? 'La segunda cámara está ocupada por otra aplicación.'
+          : 'No se pudo iniciar la segunda cámara.'
+      return false
+    }
+  }
+
   function attachVideo(videoElement) {
     sharedVideoEl = videoElement
     if (sharedVideoEl && stream.value) {
       sharedVideoEl.srcObject = stream.value
       sharedVideoEl.play().catch(() => {})
+    }
+  }
+
+  function attachSecondaryVideo(videoElement) {
+    sharedSecondaryVideoEl = videoElement
+    if (sharedSecondaryVideoEl && secondaryStream.value) {
+      sharedSecondaryVideoEl.srcObject = secondaryStream.value
+      sharedSecondaryVideoEl.play().catch(() => {})
     }
   }
 
@@ -198,21 +319,35 @@ export function useCamera() {
       stream.value.getTracks().forEach((track) => track.stop())
       stream.value = null
     }
+    if (secondaryStream.value) {
+      secondaryStream.value.getTracks().forEach((track) => track.stop())
+      secondaryStream.value = null
+      secondaryCameraId.value = ''
+    }
     isCameraActive.value = false
   }
 
   return {
     stream,
+    secondaryStream,
+    secondaryCameraId,
+    isSecondaryCameraActive,
     isCameraActive,
     isLoadingDetector,
     isDetectorReady,
     cameraError,
+    availableCameras,
+    selectedCameraId,
     bodyDetected,
     isAligned,
     alignmentScore,
     bodyState,
     initCamera,
+    refreshCameras,
+    switchCamera,
+    setSecondaryCamera,
     attachVideo,
+    attachSecondaryVideo,
     processVideoFrame,
     stopCamera,
   }
