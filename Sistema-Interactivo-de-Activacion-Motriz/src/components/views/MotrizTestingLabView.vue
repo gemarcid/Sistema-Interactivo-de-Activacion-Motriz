@@ -7,18 +7,21 @@ import MotrizWalkTestView from './MotrizWalkTestView.vue'
 import MotrizMoveRememberView from './MotrizMoveRememberView.vue'
 import MotrizMathOrderView from './MotrizMathOrderView.vue'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
+import MotrizCompletedView from './MotrizCompletedView.vue'
 import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
 import { movements } from '../../game/moveRemember/round'
 
-const emit = defineEmits(['back', 'subgame-active', 'activity'])
+const emit = defineEmits(['back', 'subgame-active', 'activity', 'view-progress'])
 const memoryIcon = movements.find(({ id }) => id === 'both-arms-up')
 
 const activeTab = ref('hub')
 const balloonsCalibrated = ref(false)
 const unachCalibrated = ref(false)
+const completedResults = ref(null)
+const lastPlayedTab = ref('')
 
 watch(activeTab, (val) => {
-  emit('subgame-active', val !== 'hub')
+  emit('subgame-active', val !== 'hub' && val !== 'completed')
 })
 
 defineExpose({
@@ -34,6 +37,30 @@ function handleSelect(tab) {
   activeTab.value = tab
 }
 
+function handleGameFinish(tab, payload = {}) {
+  lastPlayedTab.value = tab
+  completedResults.value = {
+    activityName: payload.activityName || 'Actividad Motriz',
+    score: payload.score ?? 0,
+    scoreLabel: payload.scoreLabel || 'Puntaje obtenido',
+    hits: payload.hits ?? payload.correctHits ?? 0,
+    requested: payload.requested ?? 0,
+    hitsLabel: payload.hitsLabel || 'Aciertos',
+    hitsText: payload.hitsText || '',
+    timeSpent: payload.timeSpent || '0:45',
+    stars: payload.stars ?? 3,
+  }
+  activeTab.value = 'completed'
+}
+
+function handleRepeatActivity() {
+  if (lastPlayedTab.value) {
+    handleSelect(lastPlayedTab.value)
+  } else {
+    activeTab.value = 'hub'
+  }
+}
+
 function handleBack() {
   playClickTone()
   if (activeTab.value !== 'hub') {
@@ -47,13 +74,16 @@ function handleBack() {
 <template>
   <div class="lab-container">
     <div v-if="activeTab === 'ordena-numeros'" class="subgame-wrapper">
-      <MotrizMathOrderView @finish="activeTab = 'hub'" @exit="activeTab = 'hub'" />
+      <MotrizMathOrderView
+        @finish="(res) => handleGameFinish('ordena-numeros', res)"
+        @exit="activeTab = 'hub'"
+      />
     </div>
 
     <div v-else-if="activeTab === 'move-remember'" class="subgame-wrapper">
       <MotrizMoveRememberView
-        finish-label="VOLVER A ACTIVIDADES"
-        @finish="activeTab = 'hub'"
+        finish-label="VER PUNTUACIÓN"
+        @finish="(res) => handleGameFinish('move-remember', res)"
         @exit="activeTab = 'hub'"
         @activity="(act) => emit('activity', act)"
       />
@@ -82,15 +112,38 @@ function handleBack() {
         @start-play="balloonsCalibrated = true"
         @exit="activeTab = 'hub'"
       />
-      <BalloonColorGame v-else @finish="activeTab = 'hub'" @exit="activeTab = 'hub'" />
+      <BalloonColorGame
+        v-else
+        @finish="(res) => handleGameFinish('alcanza-colores', {
+          activityName: 'Globos de Colores',
+          score: res?.score ?? 0,
+          scoreLabel: 'Puntaje obtenido',
+          hits: res?.correctHits ?? 0,
+          requested: (res?.correctHits ?? 0) + (res?.wrongHits ?? 0),
+          hitsLabel: 'Globos acertados',
+          timeSpent: res?.timeSpent || '0:45',
+          stars: res?.stars ?? 3,
+        })"
+        @exit="activeTab = 'hub'"
+      />
     </div>
 
     <div v-else-if="activeTab === 'caminata-lenta'" class="subgame-wrapper">
       <MotrizWalkTestView
-        finish-label="VOLVER A ACTIVIDADES"
-        @finish="activeTab = 'hub'"
+        finish-label="VER PUNTUACIÓN"
+        @finish="(res) => handleGameFinish('caminata-lenta', res)"
         @exit="activeTab = 'hub'"
         @activity="(act) => emit('activity', act)"
+      />
+    </div>
+
+    <div v-else-if="activeTab === 'completed'" class="completed-wrapper">
+      <MotrizCompletedView
+        :results="completedResults"
+        @choose-another="activeTab = 'hub'"
+        @repeat="handleRepeatActivity"
+        @view-progress="emit('view-progress')"
+        @menu="emit('back')"
       />
     </div>
 
@@ -308,6 +361,13 @@ function handleBack() {
   height: 100%;
   min-height: calc(100vh - 88px);
   overflow: hidden;
+}
+
+.completed-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }
 
 @media (max-width: 900px) {

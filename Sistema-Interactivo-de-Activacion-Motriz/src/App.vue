@@ -135,6 +135,7 @@ function handleHeaderBack() {
         @back="handleExitToHome"
         @subgame-active="(active) => isLabSubgame = active"
         @activity="reports.recordActivity"
+        @view-progress="showProgressModal = true"
       />
 
       <MotrizEvaluationsView

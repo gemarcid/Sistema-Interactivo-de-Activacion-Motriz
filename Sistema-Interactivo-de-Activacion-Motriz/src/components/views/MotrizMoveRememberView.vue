@@ -125,8 +125,11 @@ function loseTracking() {
   poseTracker.interrupt()
 }
 
+let roundStartedAt = 0
+
 function startRound(repeat = false) {
   playSelectTone()
+  roundStartedAt = Date.now()
   if (!repeat) sequence.value = generateSequence()
   completed.value = 0
   orderErrors.value = 0
@@ -184,11 +187,31 @@ function revealHint() {
   hintsUsed.value += 1
 }
 
+let roundFinishedAt = 0
+
 function finishRound() {
   recordRound('FINALIZADA')
   stopMemoryTimer()
+  roundFinishedAt = Date.now()
   paused.value = false
   phase.value = 'results'
+}
+
+function emitFinishSummary() {
+  const end = roundFinishedAt || Date.now()
+  const elapsedSec = roundStartedAt ? Math.max(1, Math.round((end - roundStartedAt) / 1000)) : 30
+  const mins = Math.floor(elapsedSec / 60)
+  const secs = String(elapsedSec % 60).padStart(2, '0')
+  emit('finish', {
+    activityName: 'Mueve y Recuerda',
+    score: result.value.correct * 100,
+    scoreLabel: 'Puntaje obtenido',
+    hits: result.value.correct,
+    requested: ROUND_LENGTH,
+    hitsLabel: 'Posturas logradas',
+    timeSpent: `${mins}:${secs}`,
+    stars: result.value.perfect ? 3 : result.value.correct >= 2 ? 2 : 1,
+  })
 }
 </script>
 
@@ -243,7 +266,7 @@ function finishRound() {
             Ver pista
           </button>
           <template v-else-if="phase === 'results'">
-            <button type="button" class="btn-motriz-primary" @click="$emit('finish')">{{ finishLabel }}</button>
+            <button type="button" class="btn-motriz-primary" @click="emitFinishSummary">{{ finishLabel }}</button>
             <button type="button" class="btn-motriz-secondary" :disabled="!tracked" @click="startRound()">Nueva secuencia</button>
             <button type="button" class="btn-motriz-secondary" :disabled="!tracked" @click="startRound(true)">Repetir</button>
           </template>

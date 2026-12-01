@@ -9,6 +9,7 @@ const emit = defineEmits(['finish', 'exit'])
 
 const { bodyDetected } = useCamera()
 const phase = ref('calibration')
+let startedAt = 0
 
 const mathTips = [
   {
@@ -28,11 +29,23 @@ const mathTips = [
   },
 ]
 
+function startMathGame() {
+  startedAt = Date.now()
+  phase.value = 'playing'
+}
+
 function handleGameFinish(data) {
+  const elapsedSec = startedAt ? Math.max(1, Math.round((Date.now() - startedAt) / 1000)) : 45
+  const mins = Math.floor(elapsedSec / 60)
+  const secs = String(elapsedSec % 60).padStart(2, '0')
   emit('finish', {
+    activityName: 'Ordena los Números',
     score: data?.score || 500,
+    scoreLabel: 'Puntaje obtenido',
     hits: data?.rounds || 5,
-    timeSpent: '1:15',
+    requested: data?.rounds || 5,
+    hitsLabel: 'Ecuaciones resueltas',
+    timeSpent: `${mins}:${secs}`,
     stars: 3,
   })
 }
@@ -55,7 +68,7 @@ function handleExit() {
       :start-status="bodyDetected
         ? 'Brazos y manos detectados. ¡Puedes comenzar!'
         : 'Párate mostrando tu torso y manos frente a la pantalla.'"
-      @start-play="phase = 'playing'"
+      @start-play="startMathGame"
       @exit="handleExit"
     />
 
