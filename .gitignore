@@ -1,0 +1,9 @@
+# Credenciales locales
+.env
+.env.*
+!.env.example
+
+# Archivos de verificación y reportes locales exportados
+/tmp/pdfs/
+/output/pdf/
+/output/reportes/

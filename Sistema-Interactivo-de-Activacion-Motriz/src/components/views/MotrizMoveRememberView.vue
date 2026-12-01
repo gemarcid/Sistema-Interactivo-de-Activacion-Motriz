@@ -4,7 +4,7 @@ import { playClickTone, playSelectTone } from '../../composables/useAudio'
 import { useCamera } from '../../composables/useCamera'
 import { useHandCursor } from '../../composables/useHandCursor'
 import { useProfiles } from '../../composables/useProfiles'
-import { createPoseTracker, measurePose, recognizePose } from '../../game/moveRemember/poseRecognition'
+import { createPoseTracker, hasPoseTracking, measurePose, recognizePose } from '../../game/moveRemember/poseRecognition'
 import { generateSequence, movements, ROUND_LENGTH, scoreRound } from '../../game/moveRemember/round'
 import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
@@ -41,7 +41,7 @@ const remainingMs = ref(0)
 const recorder = useActivityRecorder(() => {
   if (paused.value) return 'restSeconds'
   return phase.value === 'memorize' ? 'memorySeconds' : 'exercise'
-}, [11, 12, 13, 14, 15, 16, 23, 24], (timing) => emitRound(timing, 'INICIADA'))
+}, [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], (timing) => emitRound(timing, 'INICIADA'))
 let attempts = []
 
 function recordRound(status) {
@@ -82,13 +82,13 @@ watch([sidebarRef, calibrationRef], ([sidebar, calibration]) => {
 watch([phase, paused], () => phaseHeading.value?.focus({ preventScroll: true }), { flush: 'post' })
 watch(() => bodyState.landmarks, (landmarks) => {
   const pose = hasCameraFeed() && measurePose(landmarks, bodyState.videoAspect)
-  if (!pose) return loseTracking()
+  const expected = sequence.value[completed.value]
+  if (!hasPoseTracking(pose, phase.value === 'ready' ? 'full-body' : expected)) return loseTracking()
 
   tracked.value = true
   lastPoseAt = performance.now()
   if (phase.value !== 'execute' || paused.value) return
 
-  const expected = sequence.value[completed.value]
   const id = recognizePose(pose)
   // A casual rest between movements should not be counted as an attempt.
   const canCount = id !== null && (id !== 'rest' || expected === 'rest')
@@ -220,13 +220,18 @@ function emitFinishSummary() {
   <MotrizCalibrationView
     v-if="phase === 'ready'"
     ref="calibrationRef"
-    mode="upper-body"
+    mode="full"
     title="Mueve y Recuerda"
-    lead-text="Calibración de cintura para arriba • Prepara tus brazos y hombros"
+    lead-text="Calibración de cuerpo completo • Muestra brazos, rodillas y pies"
     button-text="COMENZAR JUEGO"
+    :custom-tips="[
+      { icon: '👤', title: 'Cuerpo completo', text: 'Mantén brazos, rodillas y pies visibles frente a la cámara.' },
+      { icon: '🧠', title: 'Recuerda cuatro posturas', text: 'Observa la secuencia y repítela en el mismo orden.' },
+      { icon: '🦵', title: 'Brazos cruzados y una pierna', text: 'Cruza los brazos sobre el pecho y eleva la pierna indicada. Realiza esta postura con supervisión y solo si puedes sostenerte con seguridad.' },
+    ]"
     :start-status="tracked
-      ? 'Brazos detectados. Puedes comenzar.'
-      : (cameraError || (isLoadingDetector ? 'Cargando cámara y detector…' : 'Puedes comenzar. Durante las posturas, muestra ambos brazos y la cintura dentro de la cámara.'))"
+      ? 'Cuerpo completo detectado. Puedes comenzar.'
+      : (cameraError || (isLoadingDetector ? 'Cargando cámara y detector…' : 'Puedes comenzar. Durante las posturas, muestra brazos, rodillas y pies dentro de la cámara.'))"
     @start-play="startRound()"
     @exit="$emit('exit')"
   />
@@ -293,7 +298,7 @@ function emitFinishSummary() {
         <ol class="sequence-grid">
           <li v-for="(id, index) in sequence" :key="id" class="pose-tile">
             <span class="step-number">{{ index + 1 }}</span>
-            <MotrizMovementIcon :arms="movementById.get(id).arms" />
+            <MotrizMovementIcon :arms="movementById.get(id).arms" :legs="movementById.get(id).legs" />
             <strong>{{ movementById.get(id).label }}</strong>
           </li>
         </ol>
@@ -325,7 +330,7 @@ function emitFinishSummary() {
     </div>
     <aside v-if="phase === 'execute' && hint && !paused" class="motriz-card hint-card" role="status" aria-label="Pista">
       <span>Pista</span>
-      <MotrizMovementIcon :arms="hint.arms" />
+      <MotrizMovementIcon :arms="hint.arms" :legs="hint.legs" />
       <strong>{{ hint.label }}</strong>
     </aside>
   </section>

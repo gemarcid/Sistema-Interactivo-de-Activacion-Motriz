@@ -4,6 +4,7 @@ import { useProfiles } from './useProfiles'
 
 // Global hand cursor state
 export const handCursorState = reactive({
+  mouseOnly: false,
   disabled: false, // <-- Propiedad para silenciar/apagar el cursor a demanda
   onlyShowOnHover: false, // <-- En juegos: solo se muestra al pasar la mano sobre botones
   active: false,
@@ -30,6 +31,7 @@ export function useHandCursor() {
     handCursorState.active = false
     handCursorState.isHovering = false
     handCursorState.dwellProgress = 0
+    handCursorState.hoverTargetName = ''
     currentHoverElement = null
     dwellTimer = 0
   }
@@ -45,7 +47,7 @@ export function useHandCursor() {
   }
 
   function updateHandCursor(points, videoLeft = 0, videoTop = 0) {
-    if (!enabled || handCursorState.disabled || !points?.length) {
+    if (handCursorState.mouseOnly || !enabled || handCursorState.disabled || !points?.length) {
       deactivateCursor()
       return
     }
@@ -150,6 +152,11 @@ export function useHandCursor() {
     if (!enabled) deactivateCursor()
   }
 
+  function setMouseOnly(value) {
+    handCursorState.mouseOnly = Boolean(value)
+    deactivateCursor()
+  }
+
   function setHandCursorArea(element) {
     cursorArea = element
     deactivateCursor()
@@ -163,6 +170,7 @@ export function useHandCursor() {
     handCursorState,
     updateHandCursor,
     setHandCursorEnabled,
+    setMouseOnly,
     setHandCursorArea,
     setOnlyShowOnHover,
   }

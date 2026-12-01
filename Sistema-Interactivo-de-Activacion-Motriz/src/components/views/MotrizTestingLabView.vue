@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { playClickTone, playSelectTone } from '../../composables/useAudio'
 import BalloonOriginalCIF from '../games/balloons/BalloonOriginalCIF.vue'
 import BalloonColorGame from '../games/balloons/BalloonColorGame.vue'
@@ -10,6 +10,11 @@ import MotrizCalibrationView from './MotrizCalibrationView.vue'
 import MotrizCompletedView from './MotrizCompletedView.vue'
 import MotrizMovementIcon from '../games/MotrizMovementIcon.vue'
 import { movements } from '../../game/moveRemember/round'
+
+import { useSessionReports } from '../../composables/useSessionReports'
+const reports = useSessionReports()
+const sessionError = ref('')
+const starting = ref(false)
 
 const emit = defineEmits(['back', 'subgame-active', 'activity', 'view-progress'])
 const memoryIcon = movements.find(({ id }) => id === 'both-arms-up')
@@ -26,18 +31,34 @@ watch(activeTab, (val) => {
 
 defineExpose({
   goBackToHub: () => {
-    activeTab.value = 'hub'
+    returnHub()
   },
 })
 
-function handleSelect(tab) {
-  playSelectTone()
-  balloonsCalibrated.value = false
-  unachCalibrated.value = false
-  activeTab.value = tab
+async function handleSelect(tab) {
+  if (starting.value) return
+  starting.value = true
+  sessionError.value = ''
+  try {
+    await reports.startSession()
+    playSelectTone()
+    balloonsCalibrated.value = false
+    unachCalibrated.value = false
+    activeTab.value = tab
+  } catch (error) {
+    sessionError.value = error.message
+  } finally {
+    starting.value = false
+  }
 }
 
-function handleGameFinish(tab, payload = {}) {
+async function returnHub(status = 'CANCELADA') {
+  activeTab.value = 'hub'
+  await nextTick()
+  reports.closeSession(status).catch(error => { sessionError.value = error.message })
+}
+
+async function handleGameFinish(tab, payload = {}) {
   lastPlayedTab.value = tab
   completedResults.value = {
     activityName: payload.activityName || 'Actividad Motriz',
@@ -51,6 +72,8 @@ function handleGameFinish(tab, payload = {}) {
     stars: payload.stars ?? 3,
   }
   activeTab.value = 'completed'
+  await nextTick()
+  reports.closeSession('FINALIZADA').catch(error => { sessionError.value = error.message })
 }
 
 function handleRepeatActivity() {
@@ -64,7 +87,7 @@ function handleRepeatActivity() {
 function handleBack() {
   playClickTone()
   if (activeTab.value !== 'hub') {
-    activeTab.value = 'hub'
+    returnHub()
   } else {
     emit('back')
   }
@@ -73,10 +96,12 @@ function handleBack() {
 
 <template>
   <div class="lab-container">
+    <p v-if="sessionError || starting" role="status">{{ starting ? 'Preparando sesión…' : sessionError }}</p>
     <div v-if="activeTab === 'ordena-numeros'" class="subgame-wrapper">
       <MotrizMathOrderView
+        @activity="emit('activity', $event)"
         @finish="(res) => handleGameFinish('ordena-numeros', res)"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
       />
     </div>
 
@@ -84,7 +109,7 @@ function handleBack() {
       <MotrizMoveRememberView
         finish-label="VER PUNTUACIÓN"
         @finish="(res) => handleGameFinish('move-remember', res)"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
         @activity="(act) => emit('activity', act)"
       />
     </div>
@@ -97,9 +122,9 @@ function handleBack() {
         lead-text="Calibración de cuerpo completo • Ubícate en el centro frente a la cámara"
         button-text="COMENZAR DESAFÍO"
         @start-play="unachCalibrated = true"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
       />
-      <BalloonOriginalCIF v-else />
+      <BalloonOriginalCIF v-else @activity="emit('activity', $event)" />
     </div>
 
     <div v-else-if="activeTab === 'alcanza-colores'" class="subgame-wrapper">
@@ -110,10 +135,11 @@ function handleBack() {
         lead-text="Calibración de cuerpo completo • Espacio libre para levantar los brazos"
         button-text="COMENZAR JUEGO"
         @start-play="balloonsCalibrated = true"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
       />
       <BalloonColorGame
         v-else
+        @activity="emit('activity', $event)"
         @finish="(res) => handleGameFinish('alcanza-colores', {
           activityName: 'Globos de Colores',
           score: res?.score ?? 0,
@@ -124,7 +150,7 @@ function handleBack() {
           timeSpent: res?.timeSpent || '0:45',
           stars: res?.stars ?? 3,
         })"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
       />
     </div>
 
@@ -132,7 +158,7 @@ function handleBack() {
       <MotrizWalkTestView
         finish-label="VER PUNTUACIÓN"
         @finish="(res) => handleGameFinish('caminata-lenta', res)"
-        @exit="activeTab = 'hub'"
+        @exit="returnHub()"
         @activity="(act) => emit('activity', act)"
       />
     </div>
@@ -140,7 +166,7 @@ function handleBack() {
     <div v-else-if="activeTab === 'completed'" class="completed-wrapper">
       <MotrizCompletedView
         :results="completedResults"
-        @choose-another="activeTab = 'hub'"
+        @choose-another="returnHub('FINALIZADA')"
         @repeat="handleRepeatActivity"
         @view-progress="emit('view-progress')"
         @menu="emit('back')"

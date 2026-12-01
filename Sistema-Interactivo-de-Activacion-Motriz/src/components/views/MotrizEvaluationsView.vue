@@ -1,8 +1,12 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { playClickTone, playSelectTone } from '../../composables/useAudio'
 import MotrizRombergTest from '../evaluations/MotrizRombergTest.vue'
 
+import { useSessionReports } from '../../composables/useSessionReports'
+const reports = useSessionReports()
+const sessionError = ref('')
+const starting = ref(false)
 const emit = defineEmits(['back', 'activity', 'subgame-active'])
 
 const activeTab = ref('hub')
@@ -13,29 +17,38 @@ watch(activeTab, (val) => {
 
 defineExpose({
   goBackToHub: () => {
-    activeTab.value = 'hub'
+    returnHub()
   },
 })
 
-function openRomberg() {
-  playSelectTone()
-  activeTab.value = 'romberg'
+async function openRomberg() {
+  if (starting.value) return
+  starting.value = true
+  sessionError.value = ''
+  try { await reports.startSession(); playSelectTone(); activeTab.value = 'romberg' }
+  catch (error) { sessionError.value = error.message }
+  finally { starting.value = false }
+}
+async function returnHub(status = 'CANCELADA') {
+  activeTab.value = 'hub'
+  await nextTick()
+  reports.closeSession(status).catch(error => { sessionError.value = error.message })
 }
 
 function handleRombergFinish() {
   playClickTone()
-  activeTab.value = 'hub'
+  returnHub('FINALIZADA')
 }
 
 function handleSubtestExit() {
   playClickTone()
-  activeTab.value = 'hub'
+  returnHub()
 }
 
 function handleBack() {
   playClickTone()
   if (activeTab.value !== 'hub') {
-    activeTab.value = 'hub'
+    returnHub()
   } else {
     emit('back')
   }
@@ -44,6 +57,7 @@ function handleBack() {
 
 <template>
   <div class="eval-hub-container">
+    <p v-if="sessionError || starting" role="status">{{ starting ? 'Preparando sesión…' : sessionError }}</p>
     <div v-if="activeTab === 'romberg'" class="subeval-wrapper">
       <MotrizRombergTest
         @finish="handleRombergFinish"

@@ -5,14 +5,18 @@ import { Chart as ChartJS, BarElement, CategoryScale, LinearScale, Tooltip, Lege
 import { useSessionReports } from '../../composables/useSessionReports'
 import { useProfiles } from '../../composables/useProfiles'
 import { requestReport } from '../../services/sessionReports'
-import { formatDuration } from '../../game/sessionReport'
+import { activityNames, activityEntries, asDate, dayKey, formatReportDate, describeActivity, motorFields } from '../../game/activityProgress'
+import { summarizeActivities, formatDuration } from '../../game/sessionReport'
+import { buildReportDocument, clinicalNote, mobilityNote } from '../../game/reportDocument'
 import { movements } from '../../game/moveRemember/round'
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend)
 const emit = defineEmits(['close'])
 const { activeProfile, ensureProfileSaved } = useProfiles()
 const { retrySave } = useSessionReports()
-const period = ref('7')
+const period = ref('30')
+const game = ref('walk')
+const grouping = ref('day')
 const rows = ref([])
 const loading = ref(false)
 const error = ref('')
@@ -42,87 +46,58 @@ async function refresh() {
 }
 
 watch(() => activeProfile.value?.id, refresh, { immediate: true })
-const asDate = value => new Date(value?.includes('T') ? value : value?.replace(' ', 'T') + 'Z')
-const dateLabel = value => asDate(value).toLocaleString('es-CL')
-const visibleRows = computed(() => rows.value.filter(row =>
-  period.value === 'all' || asDate(row.inicio).getTime() >= Date.now() - Number(period.value) * 86400000))
-watch(visibleRows, (items) => {
+const entries = computed(() => activityEntries(rows.value, game.value, period.value))
+const visibleRows = computed(() => rows.value.filter(row => entries.value.some(e => e.sessionId === row.id_sesion)))
+watch(visibleRows, items => {
   if (!items.some(row => row.id_sesion === selectedId.value)) selectedId.value = items[0]?.id_sesion ?? null
 })
-const chartRows = computed(() => visibleRows.value.filter(row => row.report).slice().reverse())
 const selected = computed(() => visibleRows.value.find(row => row.id_sesion === selectedId.value) || visibleRows.value[0])
 const report = computed(() => selected.value?.report)
-const totals = computed(() => chartRows.value.reduce((sum, row) => {
-  for (const key of Object.keys(sum)) sum[key] += row.report.totals[key] || 0
-  return sum
-}, { activeSeconds: 0, restSeconds: 0, trackingLostSeconds: 0, steps: 0, correct: 0, orderErrors: 0, hints: 0 }))
-const labels = computed(() => chartRows.value.map(row => '#' + row.id_sesion + ' · ' + asDate(row.inicio).toLocaleDateString('es-CL')))
-const mobilityRows = computed(() => chartRows.value.flatMap(row => {
-  const activity = row.report.activities?.filter(activity => activity.game === 'walk' && activity.measuredFrames > 0).at(-1)
-  return activity ? [{ ...row, activity }] : []
+const selectedActivities = computed(() => entries.value.filter(e => e.sessionId === selected.value?.id_sesion).map(e => e.activity))
+const totals = computed(() => summarizeActivities(entries.value.map(e => e.activity)))
+const completed = computed(() => entries.value.filter(e => e.activity.status === 'FINALIZADA').length)
+const dateLabel = value => asDate(value).toLocaleString('es-CL', { timeZone: 'America/Santiago' })
+const exportModel = computed(() => buildReportDocument({
+  entries: entries.value, game: game.value, grouping: grouping.value, period: period.value,
+  profileName: activeProfile.value?.name, session: selected.value,
 }))
-const jointFields = [
-  ['Rodilla izquierda', 'maxLeftKneeROM', '#8C1D2C'], ['Rodilla derecha', 'maxRightKneeROM', '#D98A91'],
-  ['Cadera', 'maxHipROM', '#D97706'],
-  ['Hombro izquierdo', 'maxLeftShoulderROM', '#426B65'], ['Hombro derecho', 'maxRightShoulderROM', '#79A397'],
-  ['Codo izquierdo', 'maxLeftElbowROM', '#685485'], ['Codo derecho', 'maxRightElbowROM', '#A38DBD'],
-]
-const mobilityData = computed(() => ({
-  labels: mobilityRows.value.map(row => '#' + row.id_sesion + ' · ' + asDate(row.inicio).toLocaleDateString('es-CL')),
-  datasets: jointFields.map(([label, key, backgroundColor]) => ({
-    label, backgroundColor,
-    data: mobilityRows.value.map(row => Number.isFinite(row.activity[key]) ? Math.round(row.activity[key] * 10) / 10 : null),
-  })),
-}))
-const timeData = computed(() => ({
-  labels: labels.value,
-  datasets: [
-    ['Ejercicio activo', 'activeSeconds', '#8C1D2C'],
-    ['Descanso y pausas', 'restSeconds', '#D97706'],
-    ['Quietud observada', 'observedIdleSeconds', '#E3B660'],
-    ['Sin seguimiento', 'trackingLostSeconds', '#7E6A6D'],
-    ['Memorización', 'memorySeconds', '#D98A91'],
-  ].map(([label, key, backgroundColor]) => ({ label, backgroundColor, data: chartRows.value.map(row => Number((row.report.totals[key] || 0).toFixed(1))) })),
-}))
-const memoryData = computed(() => ({
-  labels: labels.value,
-  datasets: [
-    ['Posturas completadas', 'correct', '#8C1D2C'],
-    ['Errores de orden', 'orderErrors', '#D97706'],
-    ['Pistas', 'hints', '#E3B660'],
-  ].map(([label, key, backgroundColor]) => ({ label, backgroundColor, data: chartRows.value.map(row => row.report.totals[key] || 0) })),
-}))
-const options = {
-  responsive: true, maintainAspectRatio: false,
-  animation: false,
-  scales: { y: { beginAtZero: true, title: { display: true, text: 'Segundos' } } },
-  plugins: { legend: { position: 'bottom' } },
-  onClick(_event, elements) {
-    if (elements[0]) selectedId.value = chartRows.value[elements[0].index].id_sesion
-  },
+const comparison = computed(() => exportModel.value.comparison)
+const chartData = computed(() => exportModel.value.charts.primary.data)
+const mobilityData = computed(() => exportModel.value.charts.mobility.data)
+const timeData = computed(() => exportModel.value.charts.timing.data)
+const exportingPdf = ref(false)
+const exportError = ref('')
+const options = { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+const mobilityOptions = { ...options, scales: { y: { beginAtZero: true, title: { display: true, text: 'Promedio de amplitud máxima por intento (°)' } } } }
+const timeOptions = { ...options, scales: { y: { beginAtZero: true, title: { display: true, text: 'Segundos' } } } }
+function downloadFile(bytes, type, filename) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-const memoryOptions = {
-  ...options,
-  scales: { y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Cantidad' } } },
+async function downloadPdf() {
+  if (exportingPdf.value) return
+  exportingPdf.value = true
+  exportError.value = ''
+  const snapshot = JSON.parse(JSON.stringify(exportModel.value))
+  snapshot.generatedAt = formatReportDate(new Date().toISOString())
+  const filename = `reporte-${game.value}-${grouping.value}-sesion-${selected.value?.id_sesion}-${dayKey(new Date().toISOString())}.pdf`
+  try {
+    const { createReportPdf } = await import('../../services/reportPdf')
+    const bytes = await createReportPdf(snapshot)
+    downloadFile(bytes, 'application/pdf', filename)
+  } catch (failure) {
+    exportError.value = 'No se pudo generar el PDF. Inténtalo nuevamente.'
+    console.error('Error al exportar el reporte PDF:', failure)
+  } finally {
+    exportingPdf.value = false
+  }
 }
-const mobilityOptions = {
-  ...options,
-  scales: { y: { beginAtZero: true, title: { display: true, text: 'Amplitud respecto a calibración (°)' } } },
-  onClick(_event, elements) {
-    if (elements[0]) selectedId.value = mobilityRows.value[elements[0].index].id_sesion
-  },
-}
-const motorFields = [
-  ['Pasos detectados', 'steps', ''],
-  ['Amplitud rodilla izquierda', 'maxLeftKneeROM', '°'], ['Amplitud rodilla derecha', 'maxRightKneeROM', '°'],
-  ['Amplitud cadera', 'maxHipROM', '°'],
-  ['Amplitud hombro izquierdo', 'maxLeftShoulderROM', '°'], ['Amplitud hombro derecho', 'maxRightShoulderROM', '°'],
-  ['Amplitud codo izquierdo', 'maxLeftElbowROM', '°'], ['Amplitud codo derecho', 'maxRightElbowROM', '°'],
-  ['Altura mínima del torso respecto a calibración', 'minTorsoHeightPct', '%'],
-  ['Inclinación máxima del torso', 'maxTrunkTiltAngle', '°'],
-  ['Oscilación horizontal estimada en cámara', 'comMaxSwayX', '%'],
-  ['Oscilación vertical estimada en cámara', 'comMaxSwayY', '%'],
-]
 </script>
 
 <template>
@@ -130,44 +105,66 @@ const motorFields = [
     <section class="motriz-card reports-card" role="dialog" aria-modal="true" aria-labelledby="reports-title">
       <header class="reports-header">
         <div>
-          <h2 id="reports-title">Reportes de rendimiento</h2>
+          <h2 id="reports-title">Seguimiento de rehabilitación</h2>
           <p>{{ activeProfile?.name }}</p>
         </div>
         <button type="button" class="btn-motriz-secondary" @click="emit('close')">Cerrar</button>
       </header>
       <div class="reports-filters">
+        <label>Actividad a revisar
+          <select v-model="game"><option v-for="(name, id) in activityNames" :key="id" :value="id">{{ name }}</option></select>
+        </label>
+        <label>Evolución
+          <select v-model="grouping"><option value="day">Diaria</option><option value="week">Semanal</option><option value="month">Mensual</option></select>
+        </label>
         <label>Período
           <select v-model="period">
+            <option value="1">Hoy</option>
             <option value="7">Últimos 7 días</option>
             <option value="30">Últimos 30 días</option>
+            <option value="365">Últimos 365 días</option>
             <option value="all">Todo el historial</option>
           </select>
         </label>
         <button type="button" class="btn-motriz-secondary" :disabled="loading" @click="refresh">Actualizar</button>
+        <button type="button" class="btn-motriz-primary" :disabled="loading || !!error || !entries.length || exportingPdf" @click="downloadPdf">{{ exportingPdf ? 'Generando PDF…' : 'Descargar PDF' }}</button>
       </div>
+      <p v-if="exportError" role="alert">{{ exportError }}</p>
       <p v-if="loading" role="status">Guardando datos pendientes y cargando sesiones…</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="!visibleRows.length" role="status">Este perfil todavía no tiene sesiones en el período seleccionado. Inicia una nueva partida para registrar su rendimiento.</p>
+      <p v-else-if="!visibleRows.length" role="status">No hay registros de {{ activityNames[game] }} en el período seleccionado.</p>
       <template v-else>
+        <h3>{{ activityNames[game] }} · Evolución {{ { day: 'diaria', week: 'semanal', month: 'mensual' }[grouping] }}</h3>
         <dl class="reports-totals">
           <div><dt>Sesiones</dt><dd>{{ visibleRows.length }}</dd></div>
-          <div><dt>Pasos detectados</dt><dd>{{ totals.steps }}</dd></div>
-          <div><dt>Posturas completadas</dt><dd>{{ totals.correct }}</dd></div>
-          <div><dt>Errores de orden</dt><dd>{{ totals.orderErrors }}</dd></div>
+          <div><dt>Intentos</dt><dd>{{ entries.length }}</dd></div>
+          <div><dt>Intentos finalizados</dt><dd>{{ completed }} / {{ entries.length }}</dd></div>
+          <div v-if="game === 'walk'"><dt>Pasos detectados</dt><dd>{{ totals.steps }}</dd></div>
+          <div><dt>Movimiento observado</dt><dd>{{ formatDuration(totals.activeSeconds) }}</dd></div>
+          <div><dt>Sin seguimiento</dt><dd>{{ formatDuration(totals.trackingLostSeconds) }}</dd></div>
         </dl>
-        <template v-if="chartRows.length">
-          <h3>Movilidad de la primera actividad</h3>
-          <p class="report-note">Se compara la amplitud de movimiento de las articulaciones respecto a la calibración, en grados. La duración no determina el resultado de movilidad. Cada sesión muestra su último intento con muestras válidas.</p>
-          <div v-if="mobilityRows.length" class="report-chart"><Bar :data="mobilityData" :options="mobilityOptions" aria-label="Amplitud de movimiento de las articulaciones por sesión" /></div>
-          <p v-else>Sin muestras corporales válidas para mostrar la movilidad.</p>
-          <h3>Memoria por sesión</h3>
-          <div class="report-chart"><Bar :data="memoryData" :options="memoryOptions" aria-label="Aciertos, errores de orden y pistas por sesión" /></div>
-          <details class="report-timing">
-            <summary>Tiempos de la sesión (información complementaria)</summary>
-            <p class="report-note">Duración del movimiento observado, descanso, quietud, memorización e intervalos sin seguimiento. Estos tiempos no califican la movilidad.</p>
-            <div class="report-chart"><Bar :data="timeData" :options="options" aria-label="Tiempos por sesión" /></div>
-          </details>
+        <aside class="clinical-summary">
+          <h4>Lectura para el profesional</h4>
+          <p>{{ comparison }}</p>
+          <p class="report-note">{{ clinicalNote }}</p>
+        </aside>
+        <div class="report-chart"><Bar :data="chartData" :options="options" aria-label="Evolución de la actividad seleccionada" /></div>
+        <template v-if="game === 'walk'">
+          <h3>Movilidad por período</h3>
+          <p class="report-note">{{ mobilityNote }}</p>
+          <div class="report-chart"><Bar :data="mobilityData" :options="mobilityOptions" aria-label="Evolución de amplitud articular" /></div>
         </template>
+        <div class="progress-table">
+          <table>
+            <caption>Avance por período · hora de Chile · semanas desde el lunes</caption>
+            <thead><tr><th v-for="header in exportModel.progress.headers" :key="header">{{ header }}</th></tr></thead>
+            <tbody><tr v-for="(row, index) in exportModel.progress.rows" :key="index"><td v-for="(value, cell) in row" :key="cell">{{ value }}</td></tr></tbody>
+          </table>
+        </div>
+        <details class="report-timing">
+          <summary>Tiempos de la actividad (información complementaria)</summary>
+          <div class="report-chart"><Bar :data="timeData" :options="timeOptions" aria-label="Tiempos por período" /></div>
+        </details>
         <label class="session-picker">Sesión
           <select v-model="selectedId">
             <option v-for="row in visibleRows" :key="row.id_sesion" :value="row.id_sesion">
@@ -178,11 +175,12 @@ const motorFields = [
         <p v-if="!report">Esta sesión anterior no contiene un reporte detallado compatible.</p>
         <template v-else>
           <h3>Sesión #{{ selected.id_sesion }} · {{ selected.estado }}</h3>
-          <p>{{ report.profile.nombre }} · {{ dateLabel(selected.inicio) }}<span v-if="selected.fin"> — {{ dateLabel(selected.fin) }}</span></p>
+          <p>{{ report.profile?.nombre }} · {{ dateLabel(selected.inicio) }}<span v-if="selected.fin"> — {{ dateLabel(selected.fin) }}</span></p>
           <p class="report-note">La amplitud se expresa respecto a la calibración de cada intento. Las medidas de torso y centro corporal son estimaciones de la cámara.</p>
-          <p v-if="!report.activities.length">Todavía no se han registrado actividades.</p>
-          <article v-for="(activity, index) in report.activities" :key="activity.id" class="activity-report">
-            <h4>{{ index + 1 }}. {{ { walk: 'Caminata', memory: 'Mueve y Recuerda', rest: 'Descanso' }[activity.game] }} · {{ activity.status }}</h4>
+          <p v-if="!selectedActivities.length">Todavía no se han registrado actividades.</p>
+          <article v-for="(activity, index) in selectedActivities" :key="activity.id" class="activity-report">
+            <h4>{{ index + 1 }}. {{ activityNames[activity.game] }} · {{ activity.status }}</h4>
+            <p>{{ describeActivity(activity) }}</p>
             <dl v-if="activity.game !== 'walk'" class="activity-times">
               <div><dt>Activo</dt><dd>{{ formatDuration(activity.activeSeconds) }}</dd></div>
               <div><dt>Descanso</dt><dd>{{ formatDuration(activity.restSeconds) }}</dd></div>
@@ -201,12 +199,19 @@ const motorFields = [
                 <p v-if="activity.measuredFrames && activity.cadence != null">Cadencia: {{ activity.cadence }} pasos/min</p>
               </details>
             </template>
+            <p v-if="activity.game === 'balloons'">{{ activity.correctHits || 0 }} colores correctos · {{ activity.wrongHits || 0 }} colores incorrectos · {{ activity.score || 0 }} puntos</p>
+            <p v-if="activity.game === 'cif'">{{ activity.interactions || 0 }} interacciones · {{ activity.score || 0 }} puntos</p>
+            <template v-if="activity.game === 'romberg'">
+              <p>Razón de oscilación: {{ activity.phase1 && activity.phase2 ? activity.rombergRatio : 'Sin ambas fases' }}</p>
+              <dl class="motor-metrics"><div v-for="(phase, key) in { 'Ojos abiertos': activity.phase1, 'Ojos cerrados': activity.phase2 }" :key="key"><dt>{{ key }}</dt><dd>{{ phase ? `Oscilación X: ${phase.maxSwayX} · Y: ${phase.maxSwayY} · Trayectoria: ${phase.pathLength} (unidades de imagen × 100)` : 'Sin datos' }}</dd></div></dl>
+            </template>
+            <p v-if="activity.game === 'math'">{{ activity.solved || 0 }} / {{ activity.totalRounds }} ecuaciones resueltas · {{ activity.solutionErrors || 0 }} soluciones incorrectas · Puntaje: {{ activity.score || 0 }}</p>
             <template v-if="activity.game === 'memory'">
               <p>{{ activity.correct }} / {{ activity.requested }} posturas completadas · {{ activity.orderErrors }} errores de orden · {{ activity.hints }} pistas</p>
               <p>Secuencia solicitada</p>
               <ol><li v-for="(movement, step) in activity.sequence" :key="step">{{ movementLabels.get(movement) || movement }}</li></ol>
               <details>
-                <summary>Movimientos reconocidos ({{ activity.attempts.length }})</summary>
+                <summary>Movimientos reconocidos ({{ (activity.attempts || []).length }})</summary>
                 <ol><li v-for="(attempt, attemptIndex) in activity.attempts" :key="attemptIndex">
                   {{ movementLabels.get(attempt.movement) || attempt.movement }} · Postura {{ attempt.position + 1 }} · {{ attempt.correct ? 'Correcto' : 'Error de orden' }}
                 </li></ol>
@@ -233,6 +238,13 @@ dd { margin: 0; font-weight: 800; color: var(--motriz-red-primary); }
 .reports-totals dd { font-size: 1.5rem; }
 .report-chart { position: relative; min-width: 0; width: 100%; height: 260px; margin: 12px 0 24px; }
 .report-note { color: var(--motriz-text-muted); font-size: 0.95rem; line-height: 1.45; }
+.clinical-summary { background: var(--motriz-bg-warm); border-left: 4px solid var(--motriz-red-primary); padding: 16px; border-radius: 12px; margin: 16px 0; }
+.progress-table { overflow-x: auto; margin: 20px 0; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+caption { text-align: left; color: var(--motriz-text-muted); margin-bottom: 10px; }
+th, td { padding: 12px; border-bottom: 1px solid var(--motriz-card-border); }
+thead { background: var(--motriz-bg-cream); color: var(--motriz-red-dark); }
+button:disabled { opacity: .55; cursor: default; }
 .session-picker { margin: 16px 0; }
 .activity-report { border: 2px solid var(--motriz-card-border); border-radius: 16px; padding: 16px; margin: 12px 0; }
 .motor-metrics { display: grid; gap: 6px; }

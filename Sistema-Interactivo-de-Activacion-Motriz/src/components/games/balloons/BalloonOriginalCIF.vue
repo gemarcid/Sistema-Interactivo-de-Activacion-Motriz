@@ -18,6 +18,13 @@ const running = ref(false)
 const gameOver = ref(false)
 const countdown = ref(0)
 const showSkeleton = ref(true)
+const emit = defineEmits(['activity'])
+import { useActivityRecorder } from '../../../composables/useActivityRecorder'
+const recorder = useActivityRecorder(() => running.value ? 'exercise' : 'restSeconds', [11, 12, 13, 14, 15, 16], timing => recordCif(timing, 'INICIADA'))
+function recordCif(timing, status) {
+  if (timing) emit('activity', { ...timing, status, score: score.value, interactions: hits.value, ...(status === 'INICIADA' ? {} : { finishedAt: new Date().toISOString() }) })
+}
+onBeforeUnmount(() => recordCif(recorder.stop(), 'CANCELADA'))
 const score = ref(0)
 const lives = ref(3)
 const timeLeft = ref(45)
@@ -121,6 +128,8 @@ function requestStart() {
 }
 
 function resetRound() {
+  recordCif(recorder.stop(), 'CANCELADA')
+  recorder.begin('cif')
   score.value = 0
   lives.value = 3
   timeLeft.value = GAME_SECONDS
@@ -261,6 +270,7 @@ function endGame() {
   if (!running.value && gameOver.value) return
   running.value = false
   gameOver.value = true
+  recordCif(recorder.stop(), 'FINALIZADA')
   balloons = []
   status.value = `Desafío finalizado: ${score.value} puntos.`
   playTone(180, 0.22)

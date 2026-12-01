@@ -5,7 +5,7 @@ import { useCamera } from '../../composables/useCamera'
 import MotrizCalibrationView from './MotrizCalibrationView.vue'
 import MotrizMathOrderGame from '../games/MotrizMathOrderGame.vue'
 
-const emit = defineEmits(['finish', 'exit'])
+const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const { bodyDetected } = useCamera()
 const phase = ref('calibration')
@@ -35,15 +35,15 @@ function startMathGame() {
 }
 
 function handleGameFinish(data) {
-  const elapsedSec = startedAt ? Math.max(1, Math.round((Date.now() - startedAt) / 1000)) : 45
+  const elapsedSec = startedAt ? Math.max(1, Math.round((Date.now() - startedAt) / 1000)) : 0
   const mins = Math.floor(elapsedSec / 60)
   const secs = String(elapsedSec % 60).padStart(2, '0')
   emit('finish', {
     activityName: 'Ordena los Números',
-    score: data?.score || 500,
+    score: data?.score ?? 0,
     scoreLabel: 'Puntaje obtenido',
-    hits: data?.rounds || 5,
-    requested: data?.rounds || 5,
+    hits: data?.rounds ?? 0,
+    requested: data?.rounds ?? 0,
     hitsLabel: 'Ecuaciones resueltas',
     timeSpent: `${mins}:${secs}`,
     stars: 3,
@@ -74,6 +74,7 @@ function handleExit() {
 
     <MotrizMathOrderGame
       v-else-if="phase === 'playing'"
+      @activity="emit('activity', $event)"
       @finish="handleGameFinish"
       @exit="handleExit"
     />

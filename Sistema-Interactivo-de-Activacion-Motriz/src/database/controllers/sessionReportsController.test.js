@@ -79,6 +79,19 @@ test('D1 reports preserve profiles, retry safely, and isolate each session', asy
     assert.equal(finished.estado, 'FINALIZADA')
     assert.ok(finished.fin)
     assert.equal(finished.report.totals.orderErrors, 2)
+    const gameSession = await reports.iniciar(null, { id_perfil: bob.id_perfil, key: 'all-games' })
+    const games = [
+      { game: 'math', solved: 2, totalRounds: 5, solutionErrors: 1, score: 200 },
+      { game: 'balloons', correctHits: 4, wrongHits: 1, score: 80 },
+      { game: 'cif', interactions: 7, score: 50 },
+      { game: 'romberg', phase1: { maxSwayX: 2, maxSwayY: 3, pathLength: 10 }, phase2: { maxSwayX: 4, maxSwayY: 5, pathLength: 20 }, rombergRatio: 1.8 },
+    ].map(a => ({ ...timing, ...a, id: randomUUID(), status: 'FINALIZADA' }))
+    await reports.guardar(null, { id_sesion: gameSession.id_sesion, key: 'all-games', revision: 1,
+      snapshot: { version: 1, status: 'FINALIZADA', activities: games } })
+    const [savedGames] = await reports.listar(null, { id_perfil: bob.id_perfil })
+    assert.deepEqual(savedGames.report.activities, games)
+    assert.equal(savedGames.report.totals.activeSeconds, 20)
+    assert.equal((await reports.listar(null, { id_perfil: alice.id_perfil })).length, 1)
     assert.equal((await rows('PRAGMA integrity_check'))[0].integrity_check, 'ok')
     assert.deepEqual(await rows('PRAGMA foreign_key_check'), [])
   } finally {

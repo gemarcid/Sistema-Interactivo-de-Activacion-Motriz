@@ -13,7 +13,12 @@ import {
 import { burst, clearParticles, drawParticles, updateParticles } from '../../../effects/particles'
 import { findBodyHit } from '../../../game/bodyCollision'
 
-const emit = defineEmits(['finish', 'exit'])
+import { useActivityRecorder } from '../../../composables/useActivityRecorder'
+const recorder = useActivityRecorder(() => isPaused.value ? 'restSeconds' : 'exercise', [11, 12, 13, 14, 15, 16], timing => recordBalloons(timing, 'INICIADA'))
+function recordBalloons(timing, status) {
+  if (timing) emit('activity', { ...timing, status, score: score.value, correctHits: correctHits.value, wrongHits: wrongHits.value, ...(status === 'INICIADA' ? {} : { finishedAt: new Date().toISOString() }) })
+}
+const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const stageRef = ref(null)
 const canvasRef = ref(null)
@@ -85,6 +90,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  recordBalloons(recorder.stop(), 'CANCELADA')
   setOnlyShowOnHover(false)
   if (animId) cancelAnimationFrame(animId)
   window.removeEventListener('resize', resizeCanvas)
@@ -94,6 +100,8 @@ onBeforeUnmount(() => {
 })
 
 function resetGame() {
+  recordBalloons(recorder.stop(), 'CANCELADA')
+  recorder.begin('balloons')
   score.value = 0
   timeLeft.value = 45
   correctHits.value = 0
@@ -437,6 +445,7 @@ function drawScene(ctx, width, height) {
 }
 
 function finishGame() {
+  recordBalloons(recorder.stop(), 'FINALIZADA')
   playFanfareTune()
   const stars = score.value >= 250 ? 3 : score.value >= 120 ? 2 : 1
   updateActiveStats({

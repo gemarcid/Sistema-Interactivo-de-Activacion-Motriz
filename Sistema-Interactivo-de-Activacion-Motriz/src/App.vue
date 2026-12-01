@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useHandCursor } from './composables/useHandCursor'
 import { useProfiles } from './composables/useProfiles'
 import { useSessionReports } from './composables/useSessionReports'
 import MotrizBackgroundCamera from './components/layout/MotrizBackgroundCamera.vue'
@@ -37,6 +38,8 @@ const showProfileModal = ref(false)
 const showProgressModal = ref(false)
 const showSettingsModal = ref(false)
 const showHelpModal = ref(false)
+const { setMouseOnly } = useHandCursor()
+watch(() => showInitialForm.value || showProfileModal.value || currentView.value === 'home', setMouseOnly, { immediate: true, flush: 'sync' })
 
 function handleInitialFormComplete() {
   showInitialForm.value = false

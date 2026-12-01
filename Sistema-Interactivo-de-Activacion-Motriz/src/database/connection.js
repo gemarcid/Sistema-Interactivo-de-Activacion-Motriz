@@ -1,9 +1,19 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// La raíz del repositorio es la ubicación principal, independientemente del cwd.
+const envPath = [
+  new URL('../../../.env', import.meta.url),
+  new URL('../../.env', import.meta.url),
+].find(path => existsSync(path));
+
 try {
+  if (!envPath) throw new Error('Archivo .env no presente');
   if (typeof process.loadEnvFile === "function") {
-    process.loadEnvFile();
+    process.loadEnvFile(fileURLToPath(envPath));
   } else {
     const dotenv = await import("dotenv");
-    dotenv.default?.config?.();
+    dotenv.default?.config?.({ path: fileURLToPath(envPath) });
   }
 } catch (e) {
   // .env ya cargado o no presente

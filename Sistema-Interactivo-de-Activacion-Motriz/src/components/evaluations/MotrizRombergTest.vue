@@ -5,6 +5,12 @@ import { useProfiles } from '../../composables/useProfiles'
 import { playClickTone, playSelectTone, playSuccessChime, playFanfareTune, playPopTone } from '../../composables/useAudio'
 import MotrizCalibrationView from '../views/MotrizCalibrationView.vue'
 
+import { useActivityRecorder } from '../../composables/useActivityRecorder'
+const recorder = useActivityRecorder(() => isMeasuring.value ? 'exercise' : 'restSeconds', [11, 12, 23, 24], timing => recordBalance(timing, 'INICIADA'))
+function recordBalance(timing, status) {
+  if (timing) emit('activity', { ...timing, status, phase1: phase1Results.value, phase2: phase2Results.value, rombergRatio: rombergRatio.value, ...(status === 'INICIADA' ? {} : { finishedAt: new Date().toISOString() }) })
+}
+onBeforeUnmount(() => recordBalance(recorder.stop(), 'CANCELADA'))
 const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const { bodyDetected, bodyState } = useCamera()
@@ -119,6 +125,8 @@ function handleExcessiveSway() {
 }
 
 function startPhase1() {
+  recordBalance(recorder.stop(), 'CANCELADA')
+  recorder.begin('romberg')
   playSelectTone()
   calibrateBaseline()
   resetPhaseTracking()
@@ -217,13 +225,7 @@ function finishPhase2() {
   phase2Trajectory.value = [...activeTrajectory]
   currentStage.value = 'completed'
 
-  emit('activity', {
-    kind: 'romberg-balance-test',
-    phase1: phase1Results.value,
-    phase2: phase2Results.value,
-    rombergRatio: rombergRatio.value,
-    completedAt: new Date().toISOString(),
-  })
+  recordBalance(recorder.stop(), 'FINALIZADA')
 
   setTimeout(() => {
     drawReportChart()

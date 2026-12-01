@@ -2,13 +2,25 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { createEquation, generateCardPool, validateSolution } from '../../game/mathOrder/mathEquations'
 import { useCamera } from '../../composables/useCamera'
+import { useActivityRecorder } from '../../composables/useActivityRecorder'
 import { useProfiles } from '../../composables/useProfiles'
 import { useHandCursor } from '../../composables/useHandCursor'
 import { playClickTone, playSelectTone, playPopTone, playSuccessChime, playFanfareTune } from '../../composables/useAudio'
 
-const emit = defineEmits(['finish', 'exit'])
+const emit = defineEmits(['finish', 'exit', 'activity'])
 
 const TOTAL_ROUNDS = 5
+const solved = ref(0)
+const solutionErrors = ref(0)
+const recorder = useActivityRecorder(() => roundFinished.value ? 'restSeconds' : 'exercise', [11, 12, 13, 14, 15, 16], timing => recordMath(timing, 'INICIADA'))
+function recordMath(timing, status) {
+  if (!timing) return
+  emit('activity', { ...timing, status, solved: solved.value, totalRounds: TOTAL_ROUNDS,
+    solutionErrors: solutionErrors.value, score: score.value,
+    ...(status === 'INICIADA' ? {} : { finishedAt: new Date().toISOString() }) })
+}
+onMounted(() => recorder.begin('math'))
+onBeforeUnmount(() => recordMath(recorder.stop(), 'CANCELADA'))
 
 const { isLeftHanded } = useProfiles()
 const { bodyState } = useCamera()
@@ -549,6 +561,7 @@ function evaluateRound() {
   if (isOk) {
     feedbackType.value = 'success'
     feedback.value = `¡Excelente trabajo! ${v1} ${op} ${v2} = ${target}`
+    solved.value += 1
     score.value += 100
     playSuccessChime()
 
@@ -558,10 +571,12 @@ function evaluateRound() {
       } else {
         roundFinished.value = true
         playFanfareTune()
+        recordMath(recorder.stop(), 'FINALIZADA')
         emit('finish', { score: score.value, rounds: TOTAL_ROUNDS })
       }
     }, 1800)
   } else {
+    solutionErrors.value += 1
     feedbackType.value = 'error'
     feedback.value = `${v1} ${op} ${v2} no da ${target}. ¡Intenta de nuevo!`
     playPopTone()

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onBeforeUnmount, onMounted } from 'vue'
 import { useProfiles } from '../../composables/useProfiles'
 import { playClickTone, playSelectTone, playSuccessChime } from '../../composables/useAudio'
 
@@ -16,28 +16,34 @@ const manoDominante = ref('DERECHA') // 'IZQUIERDA' o 'DERECHA'
 const dificultad = ref('facil') // 'facil' | 'medio' | 'adaptado'
 const avatar = ref('👴')
 
+let completionTimer
+onBeforeUnmount(() => clearTimeout(completionTimer))
 const isSaving = ref(false)
 const saveSuccess = ref(false)
 const errorMessage = ref('')
-const showExistingProfiles = ref(false)
+const screen = ref('welcome')
+const search = ref('')
+const loadingProfiles = ref(true)
+const normalizeName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es')
+const filteredProfiles = computed(() => profiles.value.filter(p => normalizeName(p.name).includes(normalizeName(search.value.trim()))))
 
 const avatarOptions = ['👴', '👵', '🧑', '🌸', '🌿', '☕', '⭐']
 
 onMounted(async () => {
-  await syncFromDatabase()
-  if (profiles.value && profiles.value.length > 0) {
-    // Si ya existe un perfil activo previo, pre-cargar sus datos por conveniencia
-    const current = activeProfile.value || profiles.value[0]
-    if (current) {
-      nombre.value = current.name || ''
-      edad.value = current.age || 74
-      estaturaCm.value = current.heightCm || 165
-      manoDominante.value = current.mano_dominante || 'DERECHA'
-      dificultad.value = current.difficulty || 'facil'
-      avatar.value = current.avatar || '👴'
-    }
-  }
+  try { await syncFromDatabase(true) }
+  finally { loadingProfiles.value = false }
 })
+function openCreate() {
+  nombre.value = ''
+  edad.value = 74
+  estaturaCm.value = 165
+  manoDominante.value = 'DERECHA'
+  dificultad.value = 'facil'
+  avatar.value = '👴'
+  saveSuccess.value = false
+  errorMessage.value = ''
+  screen.value = 'create'
+}
 
 function selectDominantHand(hand) {
   playSelectTone()
@@ -51,18 +57,27 @@ function selectExistingProfile(p) {
 }
 
 async function handleSubmit() {
+  if (isSaving.value || saveSuccess.value) return
   if (!nombre.value.trim()) {
     errorMessage.value = 'Por favor, ingresa el nombre del paciente.'
     return
   }
 
+  if (!Number.isInteger(edad.value) || edad.value < 50 || edad.value > 120) {
+    errorMessage.value = 'Ingresa una edad entre 50 y 120 años.'
+    return
+  }
+  if (!Number.isFinite(estaturaCm.value) || estaturaCm.value < 120 || estaturaCm.value > 220) {
+    errorMessage.value = 'Ingresa una estatura entre 120 y 220 cm.'
+    return
+  }
   errorMessage.value = ''
   isSaving.value = true
   playSelectTone()
 
   try {
     const nuevoPerfil = await addProfile({
-      name: nombre.value,
+      name: nombre.value.trim(),
       age: edad.value,
       heightCm: estaturaCm.value,
       mano_dominante: manoDominante.value,
@@ -73,7 +88,7 @@ async function handleSubmit() {
     playSuccessChime()
     saveSuccess.value = true
 
-    setTimeout(() => {
+    completionTimer = setTimeout(() => {
       emit('complete', nuevoPerfil)
     }, 600)
   } catch (err) {
@@ -89,42 +104,33 @@ async function handleSubmit() {
   <div class="initial-form-backdrop">
     <div
       class="initial-form-card motriz-card"
-      :class="{ 'align-left': manoDominante === 'IZQUIERDA', 'align-right': manoDominante === 'DERECHA' }"
+      :class="{ 'is-welcome': screen === 'welcome', 'is-existing': screen === 'existing', 'is-create': screen === 'create', 'align-left': manoDominante === 'IZQUIERDA', 'align-right': manoDominante === 'DERECHA' }"
     >
-      <!-- Cabecera de Bienvenida -->
       <header class="form-header">
-        <div class="header-badge">
-          <span class="badge-text">SISTEMA INTERACTIVO DE ACTIVACIÓN MOTRIZ</span>
-        </div>
-        <h1 class="header-title">Información del Paciente</h1>
-        <p class="header-subtitle">
-          Configuración inicial para adaptar la experiencia y posición de los botones a su ergonomía.
-        </p>
-        <div class="privacy-notice">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          <span>Acceso directo simplificado: No requiere cuentas, correos ni contraseñas.</span>
-        </div>
+        <button v-if="screen !== 'welcome'" type="button" class="btn-motriz-secondary welcome-back" :disabled="isSaving || saveSuccess" @click="screen = 'welcome'">← Volver</button>
+        <h1 class="header-title">{{ { welcome: 'Bienvenido', existing: 'Elegir usuario', create: 'Crear usuario nuevo' }[screen] }}</h1>
       </header>
 
-      <!-- Selector de Pacientes Existentes (si ya hay registrados en SQLite) -->
-      <div v-if="profiles.length > 0 && !showExistingProfiles" class="quick-switch-bar">
-        <span>¿Ya está registrado?</span>
-        <button type="button" class="btn-link" @click="showExistingProfiles = true">
-          Seleccionar paciente registrado ({{ profiles.length }})
+      <div v-if="screen === 'welcome'" class="welcome-options">
+        <button type="button" class="welcome-option" @click="screen = 'existing'">
+          <span class="welcome-symbol" aria-hidden="true">👥</span>
+          <strong>Elegir usuario</strong><span>Continuar con un usuario ya creado y consultar su progreso.</span>
+          <small>{{ loadingProfiles ? 'Cargando usuarios…' : profiles.length + ' usuarios disponibles' }}</small>
+        </button>
+        <button type="button" class="welcome-option" @click="openCreate">
+          <span class="welcome-symbol" aria-hidden="true">＋</span>
+          <strong>Crear usuario nuevo</strong><span>Registrar sus datos y adaptar la experiencia a su comodidad.</span>
         </button>
       </div>
-
-      <div v-if="showExistingProfiles" class="existing-profiles-drawer">
-        <div class="drawer-header">
-          <strong>Selecciona un paciente registrado:</strong>
-          <button type="button" class="btn-close-drawer" @click="showExistingProfiles = false">✕ Cerrar</button>
-        </div>
+      <div v-if="screen === 'existing'" class="existing-profiles-drawer">
+        <label class="field-label" for="profile-search">Buscar usuario por nombre</label>
+        <input id="profile-search" v-model="search" type="search" class="motriz-input input-large" placeholder="Escribe un nombre" />
+        <p v-if="loadingProfiles" role="status">Cargando usuarios…</p>
+        <p v-else-if="!profiles.length" role="status">Todavía no hay usuarios. Crea uno nuevo para comenzar.</p>
+        <p v-else-if="!filteredProfiles.length" role="status">No hay usuarios que coincidan con la búsqueda.</p>
         <div class="existing-grid">
           <button
-            v-for="p in profiles"
+            v-for="p in filteredProfiles"
             :key="p.id"
             type="button"
             class="existing-card-btn"
@@ -141,7 +147,7 @@ async function handleSubmit() {
       </div>
 
       <!-- FORMULARIO PRINCIPAL -->
-      <form class="main-form" @submit.prevent="handleSubmit">
+      <form v-if="screen === 'create'" class="main-form" :aria-busy="isSaving" @submit.prevent="handleSubmit">
         <!-- 1. Nombre -->
         <div class="form-field">
           <label class="field-label" for="nombre-paciente">
@@ -155,6 +161,7 @@ async function handleSubmit() {
             class="motriz-input input-large"
             placeholder="Ej. Alberto Morales"
             autocomplete="off"
+            maxlength="100"
             required
             autofocus
           />
@@ -247,6 +254,7 @@ async function handleSubmit() {
               type="button"
               class="hand-card-btn hand-left-card"
               :class="{ 'hand-card-active': manoDominante === 'IZQUIERDA' }"
+              :aria-pressed="manoDominante === 'IZQUIERDA'"
               @click="selectDominantHand('IZQUIERDA')"
             >
               <div class="hand-card-icon">
@@ -271,6 +279,7 @@ async function handleSubmit() {
               type="button"
               class="hand-card-btn hand-right-card"
               :class="{ 'hand-card-active': manoDominante === 'DERECHA' }"
+              :aria-pressed="manoDominante === 'DERECHA'"
               @click="selectDominantHand('DERECHA')"
             >
               <div class="hand-card-icon">
@@ -344,7 +353,7 @@ async function handleSubmit() {
         </div>
 
         <!-- Mensaje de Error si falta algún dato -->
-        <div v-if="errorMessage" class="error-banner">
+        <div v-if="errorMessage" class="error-banner" role="alert">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="12" y1="8" x2="12" y2="12"></line>
@@ -364,7 +373,7 @@ async function handleSubmit() {
           <button
             type="submit"
             class="btn-motriz-primary btn-save-patient"
-            :disabled="isSaving"
+            :disabled="isSaving || saveSuccess"
           >
             <span v-if="isSaving">Guardando en Base de Datos...</span>
             <span v-else-if="saveSuccess">¡Guardado con Éxito! ✓</span>
@@ -377,6 +386,28 @@ async function handleSubmit() {
 </template>
 
 <style scoped>
+.initial-form-card.is-existing { width: calc(111.11vw - 36px); max-width: 1240px; height: calc(111.11dvh - 36px); display: flex; flex-direction: column; }
+.is-existing .existing-profiles-drawer { min-height: 0; flex: 1; display: flex; flex-direction: column; margin: 0; padding: 20px; }
+.is-existing .existing-grid { flex: 1; min-height: 0; max-height: none; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-content: start; gap: 16px; overflow-y: auto; padding: 4px; }
+.is-existing .existing-card-btn { min-height: 110px; padding: 20px; gap: 18px; border-radius: 18px; }
+.is-existing .p-emoji { font-size: 2.6rem; }
+.is-existing .p-name { font-size: 1.25rem; }
+.is-existing .p-meta { font-size: 1rem; line-height: 1.5; }
+.is-existing .p-info { min-width: 0; overflow-wrap: anywhere; }
+.is-existing .welcome-back { align-self: flex-start; flex-shrink: 0; }
+.is-existing #profile-search { min-height: 54px; flex-shrink: 0; }
+.initial-form-card.is-welcome { overflow: visible; }
+.welcome-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 28px 0; }
+.welcome-option { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 30px 22px; background: var(--motriz-bg-warm); border: 2px solid var(--motriz-card-border); border-radius: 22px; color: var(--motriz-text-main); font: inherit; text-align: center; cursor: pointer; }
+.welcome-option strong { font-size: 1.5rem; color: var(--motriz-red-primary); }
+.welcome-option span { line-height: 1.5; }
+.welcome-option:hover, .welcome-option:focus-visible { border-color: var(--motriz-red-primary); box-shadow: var(--motriz-shadow-md); }
+.welcome-symbol { font-size: 2.8rem; color: var(--motriz-red-primary); }
+.welcome-back { position: absolute; top: 0; left: 0; margin: 0; min-height: 44px; padding: 10px 18px; font-size: 1rem; }
+#profile-search { box-sizing: border-box; width: 100%; margin-bottom: 20px; }
+@media (max-width: 600px) { .welcome-options { grid-template-columns: 1fr; gap: 12px; margin: 16px 0 0; } .welcome-option { padding: 16px; gap: 8px; } }
+@media (max-height: 560px) { .is-welcome .welcome-options { margin: 12px 0 0; gap: 12px; } .is-welcome .welcome-option { padding: 12px; gap: 6px; } .is-welcome .welcome-symbol { font-size: 2rem; } }
+
 .initial-form-backdrop {
   position: fixed;
   inset: 0;
@@ -387,13 +418,16 @@ async function handleSubmit() {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  overflow-y: auto;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .initial-form-card {
   width: 100%;
   max-width: 620px;
-  max-height: 92vh;
+  box-sizing: border-box;
+  zoom: 0.9;
+  max-height: calc(111.11dvh - 36px);
   overflow-y: auto;
   background: #FFFDF9;
   border: 2.5px solid #E6D2BD;
@@ -417,27 +451,20 @@ async function handleSubmit() {
 
 /* Header */
 .form-header {
-  text-align: center;
-  margin-bottom: 14px;
-}
-
-.header-badge {
-  display: inline-flex;
+  position: relative;
+  min-height: 48px;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: #FDF2E9;
-  border: 1.5px solid #F5C6A5;
-  border-radius: 9999px;
-  margin-bottom: 6px;
+  justify-content: center;
+  padding: 0 135px;
+  text-align: center;
+  margin-bottom: 18px;
+  flex-shrink: 0;
 }
+.is-welcome .form-header { padding: 0; }
+@media (max-width: 600px) { .form-header { padding: 56px 0 0; } }
 
-.badge-text {
-  font-size: 0.7rem;
-  font-weight: 800;
-  color: #8C1D2C;
-  letter-spacing: 0.08em;
-}
+
 
 .header-title {
   font-size: 1.48rem;
@@ -447,47 +474,10 @@ async function handleSubmit() {
   line-height: 1.15;
 }
 
-.header-subtitle {
-  font-size: 0.88rem;
-  color: #6B5B53;
-  margin: 0 0 8px;
-}
 
-.privacy-notice {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  background: #E8F5E9;
-  border: 1.5px solid #A5D6A7;
-  border-radius: 10px;
-  color: #1B5E20;
-  font-size: 0.78rem;
-  font-weight: 600;
-}
 
 /* Quick switch */
-.quick-switch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 7px 12px;
-  background: #F8F4EE;
-  border-radius: 10px;
-  margin-bottom: 12px;
-  font-size: 0.84rem;
-  color: #55443B;
-}
 
-.btn-link {
-  background: none;
-  border: none;
-  color: #8C1D2C;
-  font-weight: 700;
-  text-decoration: underline;
-  cursor: pointer;
-}
 
 .existing-profiles-drawer {
   background: #F4EFEB;
@@ -497,24 +487,7 @@ async function handleSubmit() {
   margin-bottom: 14px;
 }
 
-.drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  font-size: 0.88rem;
-  color: #3C2D25;
-}
 
-.btn-close-drawer {
-  background: #FFF;
-  border: 1px solid #CCC;
-  border-radius: 8px;
-  padding: 3px 8px;
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 0.8rem;
-}
 
 .existing-grid {
   display: grid;
@@ -842,5 +815,33 @@ async function handleSubmit() {
     width: 100%;
   }
 }
+
+/* Formulario amplio: datos personales a la izquierda y lateralidad a la derecha. */
+.initial-form-card.is-create { max-width: 1080px; }
+.is-create .main-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 24px; align-items: start; }
+.is-create .main-form > .form-field:first-child { grid-column: 1; grid-row: 1; }
+.is-create .main-form > .form-row-2:nth-child(2) { grid-column: 1; grid-row: 2; }
+.is-create .dominant-hand-section { grid-column: 2; grid-row: 1 / 3; }
+.is-create .main-form > .form-row-2:nth-child(4), .is-create .error-banner, .is-create .form-submit-row { grid-column: 1 / -1; }
+.is-create .field-label { font-size: 1.05rem; }
+.is-create .input-large, .is-create .input-stepper { box-sizing: border-box; width: 100%; min-width: 0; font-size: 1.15rem; min-height: 50px; }
+.is-create .btn-stepper { min-width: 48px; height: 50px; flex-shrink: 0; }
+.is-create .stepper-input { min-width: 0; }
+.is-create .field-hint, .is-create .section-explanation, .is-create .hand-card-desc { font-size: .95rem; }
+.is-create .hand-card-btn { min-height: 150px; }
+.is-create .hand-card-name { font-size: 1.1rem; }
+.is-create .diff-btn, .is-create .av-opt-btn { min-height: 50px; font-size: 1rem; }
+.is-create .av-opt-btn { font-size: 1.5rem; }
+.is-create .avatar-pill-row { flex-wrap: wrap; }
+.is-create .av-opt-btn { flex: 1 0 40px; }
+.is-create .form-submit-row { position: sticky; bottom: -20px; background: var(--motriz-bg-card); padding: 10px 0; }
+@media (max-width: 800px) {
+  .is-create .main-form { display: flex; flex-direction: column; gap: 16px; }
+  .is-create .main-form > * { width: 100%; box-sizing: border-box; }
+  .is-create .form-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .is-create .hand-selector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .is-create .hand-card-btn { min-height: 130px; padding: 10px; }
+}
+@media (max-width: 440px) { .is-create .form-row-2:nth-child(4) { grid-template-columns: 1fr; } }
 </style>
 
