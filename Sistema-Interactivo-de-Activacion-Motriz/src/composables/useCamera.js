@@ -9,6 +9,8 @@ const isCameraActive = ref(false)
 const isLoadingDetector = ref(false)
 const isDetectorReady = ref(false)
 const cameraError = ref('')
+const availableCameras = ref([])
+const selectedCameraId = ref('')
 const bodyDetected = ref(false)
 const isAligned = ref(false) // Whether user is centered inside calibration silhouette
 const alignmentScore = ref(0) // 0 to 100%
@@ -30,14 +32,37 @@ let sharedVideoEl = null
 let lastVideoTimestamp = 0
 
 export function useCamera() {
+  async function refreshCameras() {
+    if (!navigator.mediaDevices?.enumerateDevices) return []
+
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      availableCameras.value = devices
+        .filter((device) => device.kind === 'videoinput')
+        .map((device, index) => ({
+          deviceId: device.deviceId,
+          label: device.label || `Cámara ${index + 1}`,
+        }))
+
+      const activeDeviceId = stream.value?.getVideoTracks?.()[0]?.getSettings?.().deviceId
+      if (activeDeviceId) selectedCameraId.value = activeDeviceId
+      return availableCameras.value
+    } catch (error) {
+      console.warn('No se pudieron enumerar las cámaras:', error)
+      return []
+    }
+  }
+
   async function initCamera(videoElement) {
     if (videoElement) {
       sharedVideoEl = videoElement
     }
 
     const hasLiveTracks = stream.value?.getVideoTracks()?.some((t) => t.readyState === 'live')
+    const activeDeviceId = stream.value?.getVideoTracks?.()[0]?.getSettings?.().deviceId
+    const requestedDeviceMatches = !selectedCameraId.value || !activeDeviceId || activeDeviceId === selectedCameraId.value
 
-    if (stream.value && stream.value.active && hasLiveTracks && sharedVideoEl) {
+    if (stream.value && stream.value.active && hasLiveTracks && sharedVideoEl && requestedDeviceMatches) {
       if (sharedVideoEl.srcObject !== stream.value) {
         sharedVideoEl.srcObject = stream.value
       }
@@ -59,16 +84,25 @@ export function useCamera() {
         isDetectorReady.value = true
       }
 
-      if (!stream.value || !stream.value.active || !hasLiveTracks) {
+      if (!stream.value || !stream.value.active || !hasLiveTracks || !requestedDeviceMatches) {
         const mediaStream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: 'user',
+            ...(selectedCameraId.value ? { deviceId: { exact: selectedCameraId.value } } : { facingMode: 'user' }),
             width: { ideal: 1280 },
             height: { ideal: 720 },
           },
           audio: false,
         })
+        const previousStream = stream.value
+        if (sharedVideoEl) {
+          sharedVideoEl.srcObject = mediaStream
+          await sharedVideoEl.play()
+        }
         stream.value = mediaStream
+        if (previousStream && previousStream !== mediaStream) {
+          previousStream.getTracks().forEach((track) => track.stop())
+        }
+        await refreshCameras()
       }
 
       if (sharedVideoEl && stream.value) {
@@ -91,6 +125,16 @@ export function useCamera() {
     } finally {
       isLoadingDetector.value = false
     }
+  }
+
+  async function switchCamera(deviceId) {
+    if (!deviceId || deviceId === selectedCameraId.value) return true
+
+    const previousDeviceId = selectedCameraId.value
+    selectedCameraId.value = deviceId
+    const switched = await initCamera(sharedVideoEl)
+    if (!switched) selectedCameraId.value = previousDeviceId
+    return switched
   }
 
   function attachVideo(videoElement) {
@@ -207,11 +251,15 @@ export function useCamera() {
     isLoadingDetector,
     isDetectorReady,
     cameraError,
+    availableCameras,
+    selectedCameraId,
     bodyDetected,
     isAligned,
     alignmentScore,
     bodyState,
     initCamera,
+    refreshCameras,
+    switchCamera,
     attachVideo,
     processVideoFrame,
     stopCamera,
