@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useHandCursor } from './composables/useHandCursor'
 import { useProfiles } from './composables/useProfiles'
 import { useSessionReports } from './composables/useSessionReports'
@@ -9,6 +9,8 @@ import MotrizHeader from './components/layout/MotrizHeader.vue'
 import MotrizHomeView from './components/views/MotrizHomeView.vue'
 import MotrizEvaluationsView from './components/views/MotrizEvaluationsView.vue'
 import MotrizTestingLabView from './components/views/MotrizTestingLabView.vue'
+import MotrizCalibrationView from './components/views/MotrizCalibrationView.vue'
+import BalloonOriginalCIF from './components/games/balloons/BalloonOriginalCIF.vue'
 import MotrizInitialForm from './components/forms/MotrizInitialForm.vue'
 import MotrizProfileModal from './components/modals/MotrizProfileModal.vue'
 import MotrizProgressModal from './components/modals/MotrizProgressModal.vue'
@@ -17,22 +19,48 @@ import MotrizHelpModal from './components/modals/MotrizHelpModal.vue'
 
 const { isLeftHanded, isRightHanded, dominantHand } = useProfiles()
 const reports = useSessionReports()
-onMounted(() => reports.retrySave().catch(() => {}))
-const starting = ref(false)
-const sessionMessage = ref('')
+function isUnachRoute() {
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase()
+  const hash = window.location.hash.toLowerCase()
+  return path.endsWith('/desafio-unach') || hash.includes('desafio-unach')
+}
 
-const currentView = ref('home')
+const currentView = ref(isUnachRoute() ? 'unach-cif' : 'home')
 const isLabSubgame = ref(false)
 const labRef = ref(null)
 const isEvalSubgame = ref(false)
 const evalRef = ref(null)
+const unachCalibrated = ref(false)
 
 const isGameView = computed(() => {
-  return (currentView.value === 'lab' && isLabSubgame.value) ||
+  return currentView.value === 'unach-cif' ||
+         (currentView.value === 'lab' && isLabSubgame.value) ||
          (currentView.value === 'evaluations' && isEvalSubgame.value)
 })
 
-const showInitialForm = ref(true)
+const showInitialForm = ref(!isUnachRoute())
+
+function syncUnachRoute() {
+  if (isUnachRoute()) {
+    unachCalibrated.value = false
+    showInitialForm.value = false
+    currentView.value = 'unach-cif'
+  }
+}
+
+onMounted(() => {
+  reports.retrySave().catch(() => {})
+  window.addEventListener('popstate', syncUnachRoute)
+  window.addEventListener('hashchange', syncUnachRoute)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('popstate', syncUnachRoute)
+  window.removeEventListener('hashchange', syncUnachRoute)
+})
+
+const starting = ref(false)
+const sessionMessage = ref('')
 
 const showProfileModal = ref(false)
 const showProgressModal = ref(false)
@@ -67,12 +95,17 @@ function handleOpenEvaluations() {
 
 async function handleOpenOriginalCIF() {
   showSettingsModal.value = false
-  await handleStartNewGame()
+  unachCalibrated.value = false
+  currentView.value = 'unach-cif'
 }
 
 async function handleExitToHome() {
   isLabSubgame.value = false
   isEvalSubgame.value = false
+  unachCalibrated.value = false
+  if (isUnachRoute()) {
+    window.history.replaceState(null, '', '/')
+  }
   currentView.value = 'home'
   await nextTick()
   const hasActivities = (reports.session.value?.snapshot?.activities?.length || 0) > 0
@@ -107,7 +140,7 @@ function handleHeaderBack() {
     <!-- 3. TOP ASISTENCIA MOTRIZ HEADER (Auto-ocultable en juegos) -->
     <MotrizHeader
       :show-back="currentView !== 'home' || isLabSubgame || isEvalSubgame"
-      :back-label="isLabSubgame ? 'Volver a Nueva Partida' : (isEvalSubgame ? 'Volver a Evaluaciones' : (currentView === 'home' ? '' : 'Salir al Menú'))"
+      :back-label="isLabSubgame ? 'Volver a Juegos' : (isEvalSubgame ? 'Volver a Evaluaciones' : (currentView === 'home' ? '' : 'Salir al Menú'))"
       :autohide="isGameView"
       @back="handleHeaderBack"
       @open-settings="showSettingsModal = true"
@@ -148,6 +181,20 @@ function handleHeaderBack() {
         @subgame-active="(active) => isEvalSubgame = active"
         @activity="reports.recordActivity"
       />
+
+      <!-- Desafío UNACH CIF (solo accesible vía URL /desafio-unach) -->
+      <div v-else-if="currentView === 'unach-cif'" class="unach-route-wrapper">
+        <MotrizCalibrationView
+          v-if="!unachCalibrated"
+          mode="full"
+          title="Desafío UNACH CIF"
+          lead-text="Calibración de cuerpo completo • Ubícate en el centro frente a la cámara"
+          button-text="COMENZAR DESAFÍO"
+          @start-play="unachCalibrated = true"
+          @exit="handleExitToHome"
+        />
+        <BalloonOriginalCIF v-else @activity="reports.recordActivity" />
+      </div>
     </main>
 
     <!-- 5. PANTALLA INICIAL: FORMULARIO DEL PACIENTE (Con mano dominante y guardado en SQLite) -->

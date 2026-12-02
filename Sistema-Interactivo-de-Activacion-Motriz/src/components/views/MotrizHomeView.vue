@@ -159,10 +159,30 @@ function handleToggleHand() {
         </button>
       </div>
 
-      <!-- BOTÓN 1: NUEVA PARTIDA (Crimson 3D Capsule - Acción Principal) -->
+      <!-- BOTÓN 1: EVALUACIONES (Primero en el menú) -->
       <button
         type="button"
         class="btn-motriz-primary btn-lateral-action btn-lateral-primary"
+        title="Batería de evaluaciones y pruebas clínicas"
+        @click="handleEvaluations"
+      >
+        <div class="btn-icon-wrapper">
+          <svg class="action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+            <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
+            <path d="M9 14l2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="btn-text-content">
+          <span class="btn-title-main">EVALUACIONES</span>
+          <span class="btn-subtitle">Pruebas clínicas y test de marcha</span>
+        </div>
+      </button>
+
+      <!-- BOTÓN 2: JUEGOS (Debajo de Evaluaciones) -->
+      <button
+        type="button"
+        class="btn-motriz-secondary btn-lateral-action btn-lateral-secondary"
         @click="handleStart"
       >
         <div class="btn-icon-wrapper">
@@ -171,12 +191,12 @@ function handleToggleHand() {
           </svg>
         </div>
         <div class="btn-text-content">
-          <span class="btn-title-main">NUEVA PARTIDA</span>
+          <span class="btn-title-main">JUEGOS</span>
           <span class="btn-subtitle">Elegir actividad y calibración</span>
         </div>
       </button>
 
-      <!-- BOTÓN 2: DATOS DEL PACIENTE (Ivory 3D Capsule) -->
+      <!-- BOTÓN 3: PACIENTES -->
       <button
         type="button"
         class="btn-motriz-secondary btn-lateral-action btn-lateral-secondary"
@@ -191,27 +211,8 @@ function handleToggleHand() {
           </svg>
         </div>
         <div class="btn-text-content">
-          <span class="btn-title-main">DATOS DEL PACIENTE</span>
+          <span class="btn-title-main">PACIENTES</span>
           <span class="btn-subtitle">Cambiar datos o perfil activo</span>
-        </div>
-      </button>
-
-      <button
-        type="button"
-        class="btn-motriz-secondary btn-lateral-action btn-lateral-eval"
-        title="Batería de evaluaciones y pruebas clínicas"
-        @click="handleEvaluations"
-      >
-        <div class="btn-icon-wrapper">
-          <svg class="action-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-            <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
-            <path d="M9 14l2 2 4-4"/>
-          </svg>
-        </div>
-        <div class="btn-text-content">
-          <span class="btn-title-main">EVALUACIONES</span>
-          <span class="btn-subtitle">Pruebas clínicas variadas</span>
         </div>
       </button>
     </aside>

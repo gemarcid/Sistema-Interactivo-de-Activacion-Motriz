@@ -22,7 +22,7 @@ function validateSnapshot(snapshot) {
   if (!['INICIADA', 'FINALIZADA', 'CANCELADA'].includes(snapshot.status)) throw new Error('Estado inválido')
   const ids = new Set()
   for (const activity of snapshot.activities) {
-    if (!activity.id || ids.has(activity.id) || !['walk', 'memory', 'rest', 'math', 'balloons', 'cif', 'romberg'].includes(activity.game)) throw new Error('Actividad inválida')
+    if (!activity.id || ids.has(activity.id) || !['walk', 'memory', 'rest', 'math', 'balloons', 'cif', 'romberg', 'unipodal', 'fingers'].includes(activity.game)) throw new Error('Actividad inválida')
     ids.add(activity.id)
     for (const key of ['activeSeconds', 'restSeconds', 'trackingLostSeconds', 'observedIdleSeconds', 'memorySeconds']) {
       if (typeof activity[key] !== 'number' || !Number.isFinite(activity[key]) || activity[key] < 0) throw new Error('Tiempo de actividad inválido')

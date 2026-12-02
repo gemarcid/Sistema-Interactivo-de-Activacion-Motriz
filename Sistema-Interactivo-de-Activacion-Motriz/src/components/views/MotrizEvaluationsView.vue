@@ -2,6 +2,8 @@
 import { nextTick, ref, watch } from 'vue'
 import { playClickTone, playSelectTone } from '../../composables/useAudio'
 import MotrizRombergTest from '../evaluations/MotrizRombergTest.vue'
+import MotrizUnipodalTest from '../evaluations/MotrizUnipodalTest.vue'
+import MotrizWalkTestView from './MotrizWalkTestView.vue'
 
 import { useSessionReports } from '../../composables/useSessionReports'
 const reports = useSessionReports()
@@ -29,6 +31,25 @@ async function openRomberg() {
   catch (error) { sessionError.value = error.message }
   finally { starting.value = false }
 }
+
+async function openWalkTest() {
+  if (starting.value) return
+  starting.value = true
+  sessionError.value = ''
+  try { await reports.startSession(); playSelectTone(); activeTab.value = 'walk-test' }
+  catch (error) { sessionError.value = error.message }
+  finally { starting.value = false }
+}
+
+async function openUnipodal() {
+  if (starting.value) return
+  starting.value = true
+  sessionError.value = ''
+  try { await reports.startSession(); playSelectTone(); activeTab.value = 'unipodal' }
+  catch (error) { sessionError.value = error.message }
+  finally { starting.value = false }
+}
+
 async function returnHub(status = 'CANCELADA') {
   activeTab.value = 'hub'
   await nextTick()
@@ -36,6 +57,16 @@ async function returnHub(status = 'CANCELADA') {
 }
 
 function handleRombergFinish() {
+  playClickTone()
+  returnHub('FINALIZADA')
+}
+
+function handleWalkTestFinish() {
+  playClickTone()
+  returnHub('FINALIZADA')
+}
+
+function handleUnipodalFinish() {
   playClickTone()
   returnHub('FINALIZADA')
 }
@@ -61,6 +92,23 @@ function handleBack() {
     <div v-if="activeTab === 'romberg'" class="subeval-wrapper">
       <MotrizRombergTest
         @finish="handleRombergFinish"
+        @exit="handleSubtestExit"
+        @activity="(act) => emit('activity', act)"
+      />
+    </div>
+
+    <div v-else-if="activeTab === 'walk-test'" class="subeval-wrapper">
+      <MotrizWalkTestView
+        finish-label="FINALIZAR TEST"
+        @finish="handleWalkTestFinish"
+        @exit="handleSubtestExit"
+        @activity="(act) => emit('activity', act)"
+      />
+    </div>
+
+    <div v-else-if="activeTab === 'unipodal'" class="subeval-wrapper">
+      <MotrizUnipodalTest
+        @finish="handleUnipodalFinish"
         @exit="handleSubtestExit"
         @activity="(act) => emit('activity', act)"
       />
@@ -94,8 +142,27 @@ function handleBack() {
           </button>
         </div>
 
-        <div class="eval-card eval-card-disabled">
-          <div class="card-pill-tag tag-upcoming">Próximamente</div>
+        <div class="eval-card eval-card-active" @click="openWalkTest">
+          <div class="card-pill-tag tag-ready">Listo para evaluar</div>
+          <div class="card-icon-wrapper">
+            <svg class="eval-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="13" cy="4" r="2"></circle>
+              <path d="M13 7v5l3 3v5"></path>
+              <path d="M13 12l-3 4-2 4"></path>
+              <path d="M9 10l4-2 4 2"></path>
+            </svg>
+          </div>
+          <h3>Test de Marcha</h3>
+          <p>
+            Evaluación de caminata en el lugar: mide intensidad de pasos, ángulos de rodillas/caderas y centro de gravedad.
+          </p>
+          <button type="button" class="btn-motriz-primary btn-launch">
+            Iniciar Evaluación
+          </button>
+        </div>
+
+        <div class="eval-card eval-card-active" @click="openUnipodal">
+          <div class="card-pill-tag tag-ready">Listo para evaluar</div>
           <div class="card-icon-wrapper">
             <svg class="eval-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="5" r="2.5"></circle>
@@ -107,10 +174,10 @@ function handleBack() {
           </div>
           <h3>Prueba de Estación Unipodal</h3>
           <p>
-            Equilibrio sostenido en un pie adaptado al rango de edad del paciente, evaluando su desempeño con ojos abiertos o cerrados.
+            Equilibrio sostenido en un pie: mide altura del pie elevado, rango de estiramiento/encogimiento de rodilla y movimiento del pie y centro de masa.
           </p>
-          <button type="button" class="btn-motriz-secondary btn-launch" disabled>
-            Próximamente
+          <button type="button" class="btn-motriz-primary btn-launch">
+            Iniciar Evaluación
           </button>
         </div>
 

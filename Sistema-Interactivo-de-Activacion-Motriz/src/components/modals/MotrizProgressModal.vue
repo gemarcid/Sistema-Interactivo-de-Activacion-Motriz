@@ -205,6 +205,15 @@ async function downloadPdf() {
               <p>Razón de oscilación: {{ activity.phase1 && activity.phase2 ? activity.rombergRatio : 'Sin ambas fases' }}</p>
               <dl class="motor-metrics"><div v-for="(phase, key) in { 'Ojos abiertos': activity.phase1, 'Ojos cerrados': activity.phase2 }" :key="key"><dt>{{ key }}</dt><dd>{{ phase ? `Oscilación X: ${phase.maxSwayX} · Y: ${phase.maxSwayY} · Trayectoria: ${phase.pathLength} (unidades de imagen × 100)` : 'Sin datos' }}</dd></div></dl>
             </template>
+            <template v-if="activity.game === 'unipodal' && activity.unipodal">
+              <p>Sostenido: {{ activity.unipodal.heldSeconds }}s ({{ activity.unipodal.heldPct }}%) · Apoyos: {{ activity.unipodal.dropCount }}</p>
+              <dl class="motor-metrics">
+                <div><dt>Altura pie elevado</dt><dd>Máx {{ activity.unipodal.maxFootHeightPct }}% · Prom {{ activity.unipodal.avgFootHeightPct }}%</dd></div>
+                <div><dt>Rodilla (encogida / estirada)</dt><dd>{{ activity.unipodal.minKneeAngle }}° – {{ activity.unipodal.maxKneeAngle }}° (ROM {{ activity.unipodal.kneeRom }}°)</dd></div>
+                <div><dt>Movimiento pie y CoM</dt><dd>Pie: {{ activity.unipodal.footPathLength }} · CoM X/Y: {{ activity.unipodal.maxSwayX }} / {{ activity.unipodal.maxSwayY }} cm</dd></div>
+              </dl>
+            </template>
+            <p v-if="activity.game === 'fingers'">{{ activity.solved || 0 }} / {{ activity.totalRounds || 5 }} números acertados · Puntaje: {{ activity.score || 0 }}</p>
             <p v-if="activity.game === 'math'">{{ activity.solved || 0 }} / {{ activity.totalRounds }} ecuaciones resueltas · {{ activity.solutionErrors || 0 }} soluciones incorrectas · Puntaje: {{ activity.score || 0 }}</p>
             <template v-if="activity.game === 'memory'">
               <p>{{ activity.correct }} / {{ activity.requested }} posturas completadas · {{ activity.orderErrors }} errores de orden · {{ activity.hints }} pistas</p>
