@@ -9,7 +9,7 @@ export function progressComparison(groups, game) {
   const latest = groups.at(-1)
   const previous = groups.at(-2)
   if (!previous) return 'Se necesitan al menos dos períodos con registros para comparar la evolución.'
-  if (['memory', 'math'].includes(game)) {
+  if (['memory', 'math', 'fingers'].includes(game)) {
     if (latest.completion == null || previous.completion == null) return 'Sin tareas solicitadas suficientes para comparar el cumplimiento entre períodos.'
     const delta = latest.completion - previous.completion
     return `Cumplimiento de tareas: ${delta > 0 ? '+' : ''}${delta.toFixed(1)} puntos porcentuales respecto al período anterior con registros. Comparar también errores y ayudas; completar más tareas no implica por sí solo mejoría clínica.`
@@ -21,7 +21,7 @@ export function progressComparison(groups, game) {
 export function progressColumns(game) {
   return [
     ['Período', g => g.key], ['Intentos', g => g.count], ['Finalizados', g => g.completed],
-    ...(['memory', 'math'].includes(game) ? [
+    ...(['memory', 'math', 'fingers'].includes(game) ? [
       ['Tareas completadas', g => `${g.correct} / ${g.requested}`],
       ['Cumplimiento', g => g.completion == null ? 'Sin datos' : formatReportNumber(g.completion, 1) + '%'],
       ['Errores', g => g.errors],
@@ -48,13 +48,14 @@ export function buildReportDocument({ entries, game, grouping, period, profileNa
   const labels = groups.map(g => grouping === 'week' ? 'Semana del ' + g.key : g.key)
   const datasets = fields => fields.map(([label, get, backgroundColor]) => ({ label, backgroundColor, data: groups.map(get) }))
   const primaryFields = game === 'walk' ? [['Pasos detectados', g => g.totals.steps, '#8C1D2C']]
-    : ['memory', 'math'].includes(game) ? [
+    : ['memory', 'math', 'fingers'].includes(game) ? [
       ['Tareas completadas', g => g.correct, '#8C1D2C'], ['Tareas solicitadas', g => g.requested, '#D98A91'], ['Errores', g => g.errors, '#D97706'],
       ...(game === 'memory' ? [['Pistas', g => g.totals.hints, '#E3B660']] : []),
     ] : game === 'balloons' ? [['Colores correctos', g => g.correctHits, '#8C1D2C'], ['Colores incorrectos', g => g.wrongHits, '#D97706']]
       : game === 'cif' ? [['Interacciones', g => g.interactions, '#8C1D2C']]
         : game === 'romberg' ? [['Razón de oscilación media', g => g.rombergRatio, '#8C1D2C']]
-          : [['Descanso (s)', g => g.totals.restSeconds, '#D97706']]
+          : game === 'unipodal' ? [['Sostenimiento (%)', g => g.unipodalHeldPct, '#8C1D2C']]
+            : [['Descanso (s)', g => g.totals.restSeconds, '#D97706']]
   const columns = progressColumns(game)
   const selectedEntries = entries.filter(e => e.sessionId === session?.id_sesion)
   return JSON.parse(JSON.stringify({
@@ -71,7 +72,7 @@ export function buildReportDocument({ entries, game, grouping, period, profileNa
     comparison: progressComparison(groups, game), clinicalNote, mobilityNote,
     progress: { headers: columns.map(([label]) => label), rows: groups.map(g => columns.map(([, get]) => String(get(g)))) },
     charts: {
-      primary: { title: 'Evolución de la actividad', unit: game === 'romberg' ? 'Razón de oscilación' : game === 'rest' ? 'Segundos' : 'Cantidad', data: { labels, datasets: datasets(primaryFields) } },
+      primary: { title: 'Evolución de la actividad', unit: game === 'romberg' ? 'Razón de oscilación' : game === 'unipodal' ? 'Sostenimiento (%)' : game === 'rest' ? 'Segundos' : 'Cantidad', data: { labels, datasets: datasets(primaryFields) } },
       mobility: { title: 'Movilidad por período', unit: 'Amplitud respecto a calibración (°)', note: mobilityNote,
         data: { labels, datasets: motorFields.filter(([, key]) => key.includes('ROM')).map(([label, key], index) => ({ label,
           backgroundColor: ['#8C1D2C', '#D98A91', '#D97706', '#6B1320', '#A62435', '#E3B660', '#7E6A6D'][index], data: groups.map(g => g.motor[key]),

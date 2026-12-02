@@ -1,7 +1,7 @@
 import { summarizeActivities } from './sessionReport.js'
 import { movements } from './moveRemember/round.js'
 
-export const activityNames = { walk: 'Caminata', memory: 'Mueve y Recuerda', math: 'Ordena los Números', rest: 'Descanso', balloons: 'Alcanza los colores', cif: 'Globos CIF', romberg: 'Romberg' }
+export const activityNames = { walk: 'Caminata', memory: 'Mueve y Recuerda', math: 'Ordena los Números', fingers: 'Cuenta con los Dedos', rest: 'Descanso', balloons: 'Alcanza los colores', cif: 'Globos CIF', romberg: 'Romberg', unipodal: 'Estación Unipodal' }
 export const motorFields = [
   ['Pasos detectados', 'steps', ''],
   ['Amplitud rodilla izquierda', 'maxLeftKneeROM', '°'], ['Amplitud rodilla derecha', 'maxRightKneeROM', '°'],
@@ -51,16 +51,18 @@ export function aggregate(entries, grouping) {
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, items]) => {
     const activities = items.map(e => e.activity)
     const totals = summarizeActivities(activities)
-    const correct = activities.reduce((s, a) => s + (a.game === 'math' ? a.solved || 0 : a.correct || 0), 0)
-    const requested = activities.reduce((s, a) => s + (a.game === 'math' ? a.totalRounds || 0 : a.requested || 0), 0)
+    const correct = activities.reduce((s, a) => s + (['math', 'fingers'].includes(a.game) ? a.solved || 0 : a.correct || 0), 0)
+    const requested = activities.reduce((s, a) => s + (['math', 'fingers'].includes(a.game) ? a.totalRounds || 0 : a.requested || 0), 0)
     const correctHits = activities.reduce((s, a) => s + (a.correctHits || 0), 0)
     const wrongHits = activities.reduce((s, a) => s + (a.wrongHits || 0), 0)
     const interactions = activities.reduce((s, a) => s + (a.interactions || 0), 0)
     const score = activities.reduce((s, a) => s + (a.score || 0), 0)
     const ratios = activities.filter(a => a.status === 'FINALIZADA' && a.phase1 && a.phase2 && Number.isFinite(a.rombergRatio)).map(a => a.rombergRatio)
+    const unipodalHeld = activities.filter(a => a.status === 'FINALIZADA' && a.unipodal && Number.isFinite(a.unipodal.heldPct)).map(a => a.unipodal.heldPct)
     const errors = activities.reduce((s, a) => s + (a.game === 'math' ? a.solutionErrors || 0 : a.orderErrors || 0), 0)
     return { key, entries: items, totals, correct, requested, errors, correctHits, wrongHits, interactions, score,
       rombergRatio: ratios.length ? ratios.reduce((s, v) => s + v, 0) / ratios.length : null,
+      unipodalHeldPct: unipodalHeld.length ? unipodalHeld.reduce((s, v) => s + v, 0) / unipodalHeld.length : null,
       count: items.length, completed: activities.filter(a => a.status === 'FINALIZADA').length,
       completion: requested ? 100 * correct / requested : null,
       motor: Object.fromEntries(motorFields.filter(([, k]) => k !== 'steps').map(([, k]) => {
@@ -76,9 +78,11 @@ export function describeActivity(a) {
     : 'Sin muestras válidas de movilidad. No se puede interpretar este intento.'
   if (a.game === 'memory') return `${a.correct || 0} de ${a.requested || 0} posturas completadas; ${a.orderErrors || 0} errores de orden y ${a.hints || 0} pistas. Observar reproducción de la secuencia, lateralidad y necesidad de ayuda.`
   if (a.game === 'math') return `${a.solved || 0} de ${a.totalRounds || 0} ecuaciones resueltas; ${a.solutionErrors || 0} soluciones incorrectas. Observar resolución de problemas y coordinación para colocar los números.`
+  if (a.game === 'fingers') return `${a.solved || 0} de ${a.totalRounds || 0} números formados con los dedos; ${a.score || 0} puntos. Observar conteo y movilidad fina.`
   if (a.game === 'balloons') return `${a.correctHits || 0} aciertos y ${a.wrongHits || 0} contactos con colores incorrectos. Observar alcance y selección del color solicitado.`
   if (a.game === 'cif') return `${a.interactions || 0} interacciones detectadas; ${a.score || 0} puntos. Las interacciones pueden incluir objetivos y obstáculos.`
   if (a.game === 'romberg') return a.phase1 && a.phase2 ? 'Comparar oscilación con ojos abiertos y cerrados en las mismas condiciones de cámara. Los valores son estimaciones en imagen.' : 'Evaluación incompleta; no se dispone de ambas fases para comparar.'
+  if (a.game === 'unipodal') return a.unipodal ? `${a.unipodal.heldSeconds}s sostenidos (${a.unipodal.heldPct}%); altura máx ${a.unipodal.maxFootHeightPct}%, rango rodilla ${a.unipodal.kneeRom}° y oscilación CoM ${a.unipodal.maxSwayX} cm.` : 'Evaluación unipodal incompleta; sin métricas finales registradas.'
   if (a.game === 'rest') return 'Pausa registrada entre actividades. Interpretar su duración junto con la tolerancia y las observaciones del profesional.'
   return 'Registro de la actividad. Revisar los resultados y la disponibilidad de seguimiento corporal.'
 }
@@ -114,12 +118,25 @@ export function activityMetricFields(game) {
     ['Movimientos reconocidos', a => (a.attempts || []).map(t => `${movementName(t.movement)}: postura ${t.position + 1}, ${t.correct ? 'correcto' : 'error de orden'}`).join(' | ')],
   ]
   if (game === 'math') return numeric([['Ecuaciones resueltas', 'solved'], ['Ecuaciones solicitadas', 'totalRounds'], ['Soluciones incorrectas', 'solutionErrors'], ['Puntaje', 'score']])
+  if (game === 'fingers') return numeric([['Números acertados', 'solved'], ['Rondas solicitadas', 'totalRounds'], ['Puntaje', 'score']])
   if (game === 'balloons') return numeric([['Colores correctos', 'correctHits'], ['Colores incorrectos', 'wrongHits'], ['Puntaje', 'score']])
   if (game === 'cif') return numeric([['Interacciones', 'interactions'], ['Puntaje', 'score']])
   if (game === 'romberg') return [
     ['Razón de oscilación', a => a.phase1 && a.phase2 ? a.rombergRatio : null],
     ...[['Ojos abiertos', 'phase1'], ['Ojos cerrados', 'phase2']].flatMap(([label, phase]) =>
       [['Oscilación X', 'maxSwayX'], ['Oscilación Y', 'maxSwayY'], ['Trayectoria', 'pathLength']].map(([metric, key]) => [`${label}: ${metric} (imagen × 100)`, a => a[phase]?.[key]])),
+  ]
+  if (game === 'unipodal') return [
+    ['Tiempo sostenido (s)', a => a.unipodal?.heldSeconds],
+    ['Sostenimiento (%)', a => a.unipodal?.heldPct],
+    ['Altura máx pie (%)', a => a.unipodal?.maxFootHeightPct],
+    ['Altura promedio pie (%)', a => a.unipodal?.avgFootHeightPct],
+    ['Rodilla encogida (°)', a => a.unipodal?.minKneeAngle],
+    ['Rodilla estirada (°)', a => a.unipodal?.maxKneeAngle],
+    ['Rango rodilla (°)', a => a.unipodal?.kneeRom],
+    ['Recorrido pie', a => a.unipodal?.footPathLength],
+    ['Oscilación CoM X (cm)', a => a.unipodal?.maxSwayX],
+    ['Oscilación CoM Y (cm)', a => a.unipodal?.maxSwayY],
   ]
   return []
 }

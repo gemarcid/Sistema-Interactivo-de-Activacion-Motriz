@@ -1,20 +1,36 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import 'dotenv/config';
+import dotenv from 'dotenv';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envCandidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, '.env') : null,
+    path.join(__dirname, '../../.env'),
+].filter(Boolean);
+
+for (const envFile of envCandidates) {
+    if (existsSync(envFile)) {
+        dotenv.config({ path: envFile });
+        break;
+    }
+}
 
 import { initDatabase } from '../database/init.js';
 import authController from '../database/controllers/authController.js';
 import patientController from '../database/controllers/patientController.js';
 import metricsController from '../database/controllers/metricsController.js';
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function createWindow() {
     const mainWindow = new BrowserWindow({
         width: 1280,
         height: 800,
+        minWidth: 960,
+        minHeight: 640,
+        autoHideMenuBar: true,
         webPreferences: {
-            preload: path.join(__dirname, 'preload.js'),
+            preload: path.join(__dirname, 'preload.cjs'),
             nodeIntegration: false,
             contextIsolation: true
         }
@@ -28,7 +44,19 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-    await initDatabase();
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+        return permission === 'media';
+    });
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+        callback(permission === 'media');
+    });
+
+    try {
+        await initDatabase();
+    } catch (err) {
+        console.warn('Advertencia al inicializar base de datos en Electron:', err.message);
+    }
+
     const reportsController = (await import('../database/controllers/sessionReportsController.js')).default;
     ipcMain.handle('reportes:iniciar', reportsController.iniciar);
     ipcMain.handle('reportes:guardar', reportsController.guardar);
